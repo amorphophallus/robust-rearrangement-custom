@@ -7,7 +7,10 @@ import torch
 
 import src.common.geometry as C
 from src.common.control import ControlMode
-from src.common.skills import skill_onehot_to_gripper_action_vector
+from src.common.skills import (
+    skill_onehot_to_gripper_action_vector,
+    skill_onehot_to_ids,
+)
 from src.dataset.base import BaseSequenceDataset, DatasetShardSpec, EpisodeRef
 from src.dataset.lmdb import validate_gp_skill_gripper_vector_source
 from src.dataset.normalizer import LinearNormalizer
@@ -144,6 +147,27 @@ def apply_relative_normalizer_bounds(
     dataset.normalizer.stats.robot_state.max[:9] = 1.0
 
 
+def _extract_guidance_point_2d(
+    combined_data: Dict[str, np.ndarray],
+    guidance_point_2d_key: str,
+    observation_valid: np.ndarray,
+):
+    if guidance_point_2d_key not in combined_data:
+        raise KeyError(
+            f"Online guidance point annotation requested {guidance_point_2d_key!r}, "
+            "but it was not found in the loaded dataset."
+        )
+    points_2d = np.asarray(combined_data[guidance_point_2d_key], dtype=np.float32)
+    if points_2d.ndim != 2 or points_2d.shape[1] != 2:
+        raise ValueError(
+            f"Expected {guidance_point_2d_key!r} to have shape (N, 2), "
+            f"got {points_2d.shape}."
+        )
+    finite_mask = np.all(np.isfinite(points_2d), axis=-1)
+    has_finite = bool(np.any(finite_mask & np.asarray(observation_valid, dtype=np.bool_)))
+    return torch.from_numpy(np.ascontiguousarray(points_2d)), has_finite
+
+
 class ImageDataset(BaseSequenceDataset):
     def __init__(
         self,
@@ -163,6 +187,9 @@ class ImageDataset(BaseSequenceDataset):
         shard_spec: Optional[DatasetShardSpec] = None,
         include_skill_input: bool = True,
         load_skill_metadata: bool = False,
+        load_guidance_point_2d: bool = False,
+        guidance_point_2d_key: str = "guidance_point_2d",
+        include_guidance_skill_id: bool = False,
     ):
         super().__init__(
             dataset_paths=dataset_paths,
@@ -179,7 +206,12 @@ class ImageDataset(BaseSequenceDataset):
         self.minority_class_power = minority_class_power
         self.load_into_memory = load_into_memory
         self.include_skill_input = include_skill_input
-        self.load_skill_metadata = load_skill_metadata or include_skill_input
+        self.include_guidance_skill_id = include_guidance_skill_id
+        self.load_skill_metadata = (
+            load_skill_metadata or include_skill_input or include_guidance_skill_id
+        )
+        self.load_guidance_point_2d = load_guidance_point_2d
+        self.guidance_point_2d_key = guidance_point_2d_key
         self.non_image_keys = [
             "robot_state",
             "action/pos",
@@ -188,6 +220,8 @@ class ImageDataset(BaseSequenceDataset):
         ]
         if self.load_skill_metadata:
             self.non_image_keys.append("skill")
+        if self.load_guidance_point_2d:
+            self.non_image_keys.append(self.guidance_point_2d_key)
         self.image_keys = ["color_image1", "color_image2"]
 
         control_mode_key = "pos" if control_mode == ControlMode.relative else control_mode
@@ -242,6 +276,24 @@ class ImageDataset(BaseSequenceDataset):
                 combined_data["color_image2"]
             ).permute(0, 3, 1, 2)
 
+        self.has_finite_guidance_point_2d = False
+        if self.load_guidance_point_2d:
+            (
+                self.train_data["guidance_point_2d"],
+                self.has_finite_guidance_point_2d,
+            ) = _extract_guidance_point_2d(
+                combined_data, self.guidance_point_2d_key, self.observation_valid
+            )
+        if self.include_guidance_skill_id:
+            if skill_values is None:
+                raise KeyError(
+                    "Colored online guidance point annotation requested skill IDs, "
+                    "but no `skill` data was loaded."
+                )
+            self.train_data["guidance_skill_id"] = torch.from_numpy(
+                skill_onehot_to_ids(skill_values)
+            )
+
         self.train_data["zarr_idx"] = torch.from_numpy(combined_data["zarr_idx"])
         self.train_data["within_zarr_idx"] = torch.from_numpy(combined_data["within_zarr_idx"])
 
@@ -294,6 +346,10 @@ class ImageDataset(BaseSequenceDataset):
         nsample["robot_state"] = nsample["robot_state"][: self.obs_horizon, :]
         if self.include_skill_input:
             nsample["skill"] = nsample["skill"][: self.obs_horizon, :]
+        if self.load_guidance_point_2d:
+            nsample["guidance_point_2d"] = nsample["guidance_point_2d"][: self.obs_horizon, :]
+        if self.include_guidance_skill_id:
+            nsample["guidance_skill_id"] = nsample["guidance_skill_id"][: self.obs_horizon]
         nsample["action"] = nsample["action"][self.first_action_idx : self.final_action_idx, :].clone()
         nsample["action_valid_mask"] = action_valid_mask(
             self.pred_horizon,
@@ -348,6 +404,9 @@ class RGBDDataset(BaseSequenceDataset):
         include_skill_input: bool = True,
         load_skill_metadata: bool = False,
         gripper_action_vector: bool = False,
+        load_guidance_point_2d: bool = False,
+        guidance_point_2d_key: str = "guidance_point_2d",
+        include_guidance_skill_id: bool = False,
     ):
         super().__init__(
             dataset_paths=dataset_paths,
@@ -369,7 +428,12 @@ class RGBDDataset(BaseSequenceDataset):
             if not self.include_skill_input:
                 raise ValueError("gripper_action_vector requires skill input.")
             validate_gp_skill_gripper_vector_source(self.dataset_paths)
-        self.load_skill_metadata = load_skill_metadata or include_skill_input
+        self.include_guidance_skill_id = include_guidance_skill_id
+        self.load_skill_metadata = (
+            load_skill_metadata or include_skill_input or include_guidance_skill_id
+        )
+        self.load_guidance_point_2d = load_guidance_point_2d
+        self.guidance_point_2d_key = guidance_point_2d_key
         self.non_image_keys = [
             "robot_state",
             "action/pos",
@@ -378,6 +442,8 @@ class RGBDDataset(BaseSequenceDataset):
         ]
         if self.load_skill_metadata:
             self.non_image_keys.append("skill")
+        if self.load_guidance_point_2d:
+            self.non_image_keys.append(self.guidance_point_2d_key)
         self.image_keys = ["color_image1", "color_image2"]
         self.depth_keys = ["depth_image1", "depth_image2"]
 
@@ -450,6 +516,24 @@ class RGBDDataset(BaseSequenceDataset):
                 combined_data["depth_image2"]
             ).to(dtype=torch.float32).unsqueeze(1)
 
+        self.has_finite_guidance_point_2d = False
+        if self.load_guidance_point_2d:
+            (
+                self.train_data["guidance_point_2d"],
+                self.has_finite_guidance_point_2d,
+            ) = _extract_guidance_point_2d(
+                combined_data, self.guidance_point_2d_key, self.observation_valid
+            )
+        if self.include_guidance_skill_id:
+            if skill_values is None:
+                raise KeyError(
+                    "Colored online guidance point annotation requested skill IDs, "
+                    "but no `skill` data was loaded."
+                )
+            self.train_data["guidance_skill_id"] = torch.from_numpy(
+                skill_onehot_to_ids(skill_values)
+            )
+
         self.train_data["zarr_idx"] = torch.from_numpy(combined_data["zarr_idx"])
         self.train_data["within_zarr_idx"] = torch.from_numpy(combined_data["within_zarr_idx"])
 
@@ -510,6 +594,10 @@ class RGBDDataset(BaseSequenceDataset):
         if self.include_skill_input:
             condition_key = "gripper_action_vector" if self.gripper_action_vector else "skill"
             nsample[condition_key] = nsample[condition_key][: self.obs_horizon, :]
+        if self.load_guidance_point_2d:
+            nsample["guidance_point_2d"] = nsample["guidance_point_2d"][: self.obs_horizon, :]
+        if self.include_guidance_skill_id:
+            nsample["guidance_skill_id"] = nsample["guidance_skill_id"][: self.obs_horizon]
         nsample["action"] = nsample["action"][self.first_action_idx : self.final_action_idx, :].clone()
         nsample["action_valid_mask"] = action_valid_mask(
             self.pred_horizon,

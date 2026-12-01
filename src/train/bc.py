@@ -24,6 +24,7 @@ from tqdm import tqdm, trange
 from src.behavior import get_actor
 from src.behavior.base import (
     Actor,
+    model_online_guidance_noise_level,
     model_requires_skill_input,
     model_skill_dim,
     model_uses_grasp,
@@ -31,6 +32,8 @@ from src.behavior.base import (
     model_uses_grasp_part,
     model_uses_guidance_point,
     model_uses_guidance_point_colored,
+    model_uses_online_guidance_point,
+    online_guidance_point_2d_key,
     validate_annotation_config,
 )
 from src.common.earlystop import EarlyStopper
@@ -43,6 +46,7 @@ from src.dataset.dataset import ImageDataset, StateDataset, RGBDDataset
 from src.dataset.lmdb import (
     validate_gp_skill_gripper_vector_source,
     validate_lmdb_metadata_contract,
+    validate_online_guidance_lmdb_datasets,
 )
 from src.dataset.source_sampling import (
     SourceWeightedSampler,
@@ -169,6 +173,8 @@ def configure_observation_annotation_flags(cfg: DictConfig):
     annotate_grasp_part = model_uses_grasp_part(cfg)
     vector_enabled = bool(cfg.data.get("gripper_action_vector", False))
     annotate_skill_one_hot = model_requires_skill_input(cfg) and not vector_enabled
+    online_guidance_point_annotation = model_uses_online_guidance_point(cfg)
+    online_guidance_noise_level = model_online_guidance_noise_level(cfg)
 
     OmegaConf.set_struct(cfg, False)
     cfg.data.annotate_guidance_point = annotate_guidance_point
@@ -177,6 +183,8 @@ def configure_observation_annotation_flags(cfg: DictConfig):
     cfg.data.annotate_grasp_colored = annotate_grasp_colored
     cfg.data.annotate_grasp_part = annotate_grasp_part
     cfg.data.annotate_skill_one_hot = annotate_skill_one_hot
+    cfg.data.online_guidance_point_annotation = online_guidance_point_annotation
+    cfg.data.online_guidance_noise_level = online_guidance_noise_level
     cfg.skill_dim = (
         model_skill_dim(cfg)
         if vector_enabled
@@ -205,6 +213,18 @@ def validate_guidance_point_dataset(cfg: DictConfig, dataset):
             "data.annotate_guidance_point=true requires at least one non-zero skill annotation "
             "in the dataset."
         )
+
+    if model_uses_online_guidance_point(cfg):
+        if not bool(getattr(dataset, "load_guidance_point_2d", False)):
+            raise ValueError(
+                "data.online_guidance_point_annotation=true requires dataset 2D guidance "
+                "points to be loaded."
+            )
+        if not bool(getattr(dataset, "has_finite_guidance_point_2d", False)):
+            raise ValueError(
+                "data.online_guidance_point_annotation=true requires at least one finite "
+                "2D guidance point on a valid observation frame in the dataset."
+            )
 
 
 def emit_timing_metrics(timing_metrics):
@@ -651,6 +671,12 @@ def main(cfg: DictConfig):
                 cfg.data.get("required_lmdb_attrs_by_domain", None)
             ),
         )
+        if model_uses_online_guidance_point(cfg):
+            validate_online_guidance_lmdb_datasets(
+                list(data_path),
+                guidance_point_key=online_guidance_point_2d_key(cfg),
+                require_skill=model_uses_guidance_point_colored(cfg),
+            )
     if cfg.data.get("gripper_action_vector", False):
         validate_gp_skill_gripper_vector_source(list(data_path))
 
@@ -662,6 +688,15 @@ def main(cfg: DictConfig):
     )
     include_skill_input = model_requires_skill_input(cfg)
     load_skill_metadata = model_uses_guidance_point(cfg)
+    load_guidance_point_2d = model_uses_online_guidance_point(cfg)
+    guidance_point_2d_key = (
+        online_guidance_point_2d_key(cfg)
+        if load_guidance_point_2d
+        else "guidance_point_2d"
+    )
+    include_guidance_skill_id = (
+        load_guidance_point_2d and model_uses_guidance_point_colored(cfg)
+    )
 
     if cfg.observation_type == "image":
         dataset = ImageDataset(
@@ -678,6 +713,9 @@ def main(cfg: DictConfig):
             load_into_memory=load_into_memory,
             include_skill_input=include_skill_input,
             load_skill_metadata=load_skill_metadata,
+            load_guidance_point_2d=load_guidance_point_2d,
+            guidance_point_2d_key=guidance_point_2d_key,
+            include_guidance_skill_id=include_guidance_skill_id,
         )
     elif cfg.observation_type == "rgbd":
         dataset = RGBDDataset(
@@ -695,6 +733,9 @@ def main(cfg: DictConfig):
             include_skill_input=include_skill_input,
             load_skill_metadata=load_skill_metadata,
             gripper_action_vector=bool(cfg.data.get("gripper_action_vector", False)),
+            load_guidance_point_2d=load_guidance_point_2d,
+            guidance_point_2d_key=guidance_point_2d_key,
+            include_guidance_skill_id=include_guidance_skill_id,
         )
     elif cfg.observation_type == "state":
         dataset = StateDataset(

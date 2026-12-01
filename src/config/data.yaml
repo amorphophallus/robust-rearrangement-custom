@@ -26,6 +26,12 @@ data:
   # rgbd-gp-skill LMDB one-hot labels. Requires RGB-D DiT and GP annotation;
   # mutually exclusive with annotate_skill_one_hot as a model input.
   gripper_action_vector: false
+  # Render 2D guidance targets online during training AFTER RGB preprocessing
+  # (ColorJitter, GaussianBlur) and spatial transforms (cropping/resizing),
+  # transforming the 2D target coordinates in lockstep. Allows training directly
+  # on raw (`image_annotation_mode=none`) RGB/RGB-D datasets.
+  online_guidance_point_annotation: false
+  online_guidance_noise_level: clean # clean, n2, n4
   # Metadata for datasets generated with noisy visual guidance annotations.
   # These values are recorded in the training config; the dataset suffix selects
   # the actual clean/noisy LMDB.

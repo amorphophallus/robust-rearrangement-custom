@@ -19,6 +19,7 @@ from src.models import get_encoder
 
 from ipdb import set_trace as bp  # noqa
 from src.common.geometry import proprioceptive_quat_to_6d_rotation
+from src.common.image_annotations import draw_guidance_points_on_tensor_batch
 from src.common.vision import (
     LEGACY_224_SPATIAL_TRANSFORM,
     FrontCameraTransform,
@@ -65,9 +66,41 @@ def model_uses_grasp_colored(cfg: DictConfig) -> bool:
     return False if colored_flag is None else colored_flag
 
 
+ONLINE_GUIDANCE_NOISE_LEVEL_TO_KEY = {
+    "clean": "guidance_point_2d",
+    "n2": "guidance_point_2d_n2",
+    "n4": "guidance_point_2d_n4",
+}
+
+
 def model_uses_grasp_part(cfg: DictConfig) -> bool:
     grasp_part_flag = _config_data_flag(cfg, "annotate_grasp_part")
     return False if grasp_part_flag is None else grasp_part_flag
+
+
+def model_uses_online_guidance_point(cfg: DictConfig) -> bool:
+    online_flag = _config_data_flag(cfg, "online_guidance_point_annotation")
+    return False if online_flag is None else online_flag
+
+
+def model_online_guidance_noise_level(cfg: DictConfig) -> str:
+    data_cfg = cfg.get("data", None)
+    if data_cfg is None:
+        return "clean"
+    level = data_cfg.get("online_guidance_noise_level", "clean")
+    if level is None:
+        return "clean"
+    return str(level)
+
+
+def online_guidance_point_2d_key(cfg: DictConfig) -> str:
+    level = model_online_guidance_noise_level(cfg)
+    if level not in ONLINE_GUIDANCE_NOISE_LEVEL_TO_KEY:
+        raise ValueError(
+            f"Unsupported data.online_guidance_noise_level={level!r}; "
+            f"expected one of {tuple(ONLINE_GUIDANCE_NOISE_LEVEL_TO_KEY)}."
+        )
+    return ONLINE_GUIDANCE_NOISE_LEVEL_TO_KEY[level]
 
 
 def validate_annotation_config(cfg: DictConfig):
@@ -78,6 +111,8 @@ def validate_annotation_config(cfg: DictConfig):
     uses_grasp_colored = model_uses_grasp_colored(cfg)
     uses_grasp_part = model_uses_grasp_part(cfg)
     uses_gripper_vector = bool(_config_data_flag(cfg, "gripper_action_vector"))
+    uses_online_guidance_point = model_uses_online_guidance_point(cfg)
+    online_noise_level = model_online_guidance_noise_level(cfg)
 
     if uses_gripper_vector:
         if _config_data_flag(cfg, "annotate_skill_one_hot"):
@@ -104,6 +139,28 @@ def validate_annotation_config(cfg: DictConfig):
             )
         if cfg.data.get("storage_format") != "lmdb":
             raise ValueError("data.gripper_action_vector requires LMDB GP-skill data.")
+
+    if online_noise_level not in ONLINE_GUIDANCE_NOISE_LEVEL_TO_KEY:
+        raise ValueError(
+            f"Unsupported data.online_guidance_noise_level={online_noise_level!r}; "
+            f"expected one of {tuple(ONLINE_GUIDANCE_NOISE_LEVEL_TO_KEY)}."
+        )
+    if uses_online_guidance_point and not uses_guidance_point:
+        raise ValueError(
+            "data.online_guidance_point_annotation=true requires "
+            "data.annotate_guidance_point=true."
+        )
+    if uses_online_guidance_point and (uses_grasp or uses_grasp_part):
+        raise ValueError(
+            "data.online_guidance_point_annotation=true is only supported for "
+            "2D guidance points and cannot be combined with data.annotate_grasp "
+            "or data.annotate_grasp_part."
+        )
+    if online_noise_level != "clean" and not uses_online_guidance_point:
+        raise ValueError(
+            f"data.online_guidance_noise_level={online_noise_level!r} requires "
+            "data.online_guidance_point_annotation=true."
+        )
 
     if uses_grasp and uses_grasp_part:
         raise ValueError(
@@ -133,6 +190,7 @@ def validate_annotation_config(cfg: DictConfig):
             uses_grasp,
             uses_grasp_colored,
             uses_grasp_part,
+            uses_online_guidance_point,
         )
     )
     if visual_annotation_enabled and observation_type not in {"image", "rgbd", None}:
@@ -292,6 +350,8 @@ class Actor(torch.nn.Module, PrintParamCountMixin, metaclass=PostInitCaller):
 
         # Regularization
         self.augment_image = cfg.data.augment_image
+        self.online_guidance_point_annotation = model_uses_online_guidance_point(cfg)
+        self.annotate_guidance_point_colored = model_uses_guidance_point_colored(cfg)
         self.image_spatial_transform = cfg.data.get(
             "image_spatial_transform", LEGACY_224_SPATIAL_TRANSFORM
         )
@@ -967,6 +1027,47 @@ class Actor(torch.nn.Module, PrintParamCountMixin, metaclass=PostInitCaller):
         return self.normalizer(action, "action", forward=True)
 
     # === Training Observations ===
+    def _transform_front_training_image(
+        self,
+        image2: torch.Tensor,
+        batch: Dict[str, torch.Tensor],
+    ) -> torch.Tensor:
+        if not self.online_guidance_point_annotation:
+            return self.camera2_transform(image2)
+
+        if "guidance_point_2d" not in batch:
+            raise KeyError(
+                "Online guidance point annotation is enabled, but the training "
+                "batch does not contain `guidance_point_2d`."
+            )
+
+        points_2d = batch["guidance_point_2d"].to(
+            device=image2.device, dtype=torch.float32
+        )
+        points_2d = points_2d.reshape(image2.shape[0], 2)
+
+        skill_ids = None
+        if self.annotate_guidance_point_colored:
+            if "guidance_skill_id" not in batch:
+                raise KeyError(
+                    "Colored online guidance point annotation is enabled, but "
+                    "the training batch does not contain `guidance_skill_id`."
+                )
+            skill_ids = batch["guidance_skill_id"].to(
+                device=image2.device, dtype=torch.long
+            )
+            skill_ids = skill_ids.reshape(image2.shape[0])
+
+        transformed_image2, transformed_points_2d = (
+            self.camera2_transform.forward_with_points(image2, points_2d)
+        )
+        return draw_guidance_points_on_tensor_batch(
+            transformed_image2,
+            transformed_points_2d,
+            skill_ids=skill_ids,
+            use_skill_color=self.annotate_guidance_point_colored,
+        )
+
     def _training_obs(self, batch, flatten: bool = True):
 
         # Check if we're in training mode and we want to add noise to the robot state
@@ -1047,7 +1148,7 @@ class Actor(torch.nn.Module, PrintParamCountMixin, metaclass=PostInitCaller):
             # Apply the experiment's configured spatial transform and RGB augmentation.
             # Since we're in training mode, the transform also performs augmentation
             image1: torch.Tensor = self.camera1_transform(image1)
-            image2: torch.Tensor = self.camera2_transform(image2)
+            image2: torch.Tensor = self._transform_front_training_image(image2, batch)
 
             # Encode images and reshape back to (B, obs_horizon, encoding_dim)
             feature1 = self.encoder1_proj(self.encoder1(image1)).reshape(
@@ -1139,7 +1240,7 @@ class Actor(torch.nn.Module, PrintParamCountMixin, metaclass=PostInitCaller):
             # Apply the experiment's configured spatial transform and RGB augmentation.
             # Since we're in training mode, the transform also performs augmentation
             image1: torch.Tensor = self.camera1_transform(image1)
-            image2: torch.Tensor = self.camera2_transform(image2)
+            image2: torch.Tensor = self._transform_front_training_image(image2, batch)
 
             # Encode images and reshape back to (B, obs_horizon, encoding_dim)
             feature1 = self.encoder1_proj(self.encoder1(image1)).reshape(

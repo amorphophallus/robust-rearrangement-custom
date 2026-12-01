@@ -97,3 +97,20 @@ def batch_skills_to_onehot_tensor(
         ],
         dim=0,
     )
+
+
+def skill_onehot_to_ids(skill_values: np.ndarray) -> np.ndarray:
+    """Convert `(N, skill_dim)` one-hot skill arrays into `(N,)` int64 IDs.
+
+    Rows without an active skill (all zeros) are mapped to `-1`.
+    """
+    skills = np.asarray(skill_values, dtype=np.float32)
+    if skills.ndim != 2:
+        raise ValueError(
+            f"Expected 2D skill one-hot array (N, skill_dim), got shape {skills.shape}."
+        )
+    if skills.shape[1] == 0:
+        return np.full((skills.shape[0],), -1, dtype=np.int64)
+    has_skill = np.max(skills, axis=-1) > 0.5
+    ids = np.argmax(skills, axis=-1).astype(np.int64)
+    return np.where(has_skill, ids, -1)

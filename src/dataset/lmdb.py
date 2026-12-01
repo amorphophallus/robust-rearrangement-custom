@@ -467,6 +467,53 @@ def validate_gp_skill_gripper_vector_source(
             )
 
 
+def validate_online_guidance_lmdb_datasets(
+    paths: Union[Sequence[Path], Path],
+    *,
+    guidance_point_key: str = "guidance_point_2d",
+    require_skill: bool = False,
+) -> Dict[str, dict]:
+    """Verify LMDBs are unannotated raw datasets with online guidance metadata."""
+    if isinstance(paths, (str, Path)):
+        paths = [paths]
+    else:
+        paths = list(paths)
+
+    summaries = {}
+    for raw_path in paths:
+        path = Path(raw_path)
+        meta = read_lmdb_meta(path)
+        attrs = meta.get("attrs")
+        if not isinstance(attrs, dict):
+            raise ValueError(f"LMDB dataset {path} has no attrs metadata mapping.")
+        image_annotation_mode = attrs.get("image_annotation_mode")
+        if image_annotation_mode not in (None, "none"):
+            raise ValueError(
+                "Online guidance point annotation requires raw unannotated LMDB "
+                f"datasets (image_annotation_mode='none'), but {path} has "
+                f"image_annotation_mode={image_annotation_mode!r}."
+            )
+
+        lowdim_specs = meta.get("lowdim_specs") or {}
+        if guidance_point_key not in lowdim_specs:
+            raise ValueError(
+                "Online guidance point annotation requires "
+                f"{guidance_point_key!r} in LMDB lowdim_specs, but {path} "
+                "does not contain it."
+            )
+        if require_skill and "skill" not in lowdim_specs:
+            raise ValueError(
+                "Colored online guidance point annotation requires 'skill' in "
+                f"LMDB lowdim_specs, but {path} does not contain it."
+            )
+
+        summaries[str(path)] = {
+            "image_annotation_mode": image_annotation_mode,
+            "guidance_point_key": guidance_point_key,
+            "require_skill": bool(require_skill),
+        }
+    return summaries
+
 class LMDBImageStore:
     def __init__(self, path: Union[str, Path]):
         self.path = Path(path)

@@ -319,7 +319,7 @@ class AttentionPoolDiffusionPolicy(DiffusionPolicy):
         # Apply the transforms to resize the images to 224x224, (B * obs_horizon, C, 224, 224)
         # Since we're in training mode, the transform also performs augmentation
         image1: torch.Tensor = self.camera1_transform(image1)
-        image2: torch.Tensor = self.camera2_transform(image2)
+        image2: torch.Tensor = self._transform_front_training_image(image2, batch)
 
         # Encode images and reshape back to (B, obs_horizon, encoding_dim, 7, 7)
         featuremap1 = (
