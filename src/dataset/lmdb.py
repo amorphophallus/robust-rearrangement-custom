@@ -13,6 +13,7 @@ import torch
 import torch.distributed as dist
 from tqdm import tqdm
 
+from src.common.guidance import GRASP_AXES_LOWDIM_SHAPES
 from src.dataset.base import EpisodeRef
 from src.dataset.depth_stats import (
     DEPTH_CAMERA_KEYS,
@@ -472,6 +473,7 @@ def validate_online_guidance_lmdb_datasets(
     *,
     guidance_point_key: str = "guidance_point_2d",
     require_skill: bool = False,
+    require_grasp_axes: bool = False,
 ) -> Dict[str, dict]:
     """Verify LMDBs are unannotated raw datasets with online guidance metadata."""
     if isinstance(paths, (str, Path)):
@@ -506,6 +508,15 @@ def validate_online_guidance_lmdb_datasets(
                 "Colored online guidance point annotation requires 'skill' in "
                 f"LMDB lowdim_specs, but {path} does not contain it."
             )
+
+        if require_grasp_axes:
+            for key, shape in GRASP_AXES_LOWDIM_SHAPES.items():
+                stored_shape = tuple(lowdim_specs.get(key, {}).get("shape", ()))
+                if stored_shape[1:] != shape:
+                    raise ValueError(
+                        f"Online grasp axes require {key} with per-frame shape "
+                        f"{shape} in {path}; stored shape is {stored_shape}."
+                    )
 
         summaries[str(path)] = {
             "image_annotation_mode": image_annotation_mode,

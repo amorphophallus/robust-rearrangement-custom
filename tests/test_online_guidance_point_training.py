@@ -26,6 +26,7 @@ from src.common.image_annotations import (
     draw_guidance_point_on_image,
     draw_guidance_points_on_tensor_batch,
 )
+from src.common.grasp_axes import render_grasp_axes
 from src.common.skills import SKILL_ORDER, SKILL_TO_ONEHOT, skill_onehot_to_ids
 from src.common.vision import (
     FrontCameraTransform,
@@ -483,22 +484,26 @@ class OnlineGuidancePointTrainingTest(unittest.TestCase):
         self.assertEqual(model_online_guidance_noise_level(cfg), "clean")
         self.assertEqual(online_guidance_point_2d_key(cfg), "guidance_point_2d")
 
-        # online=true without annotate_guidance_point=true -> rejected
+        # Online rendering needs exactly one target mode.
         bad_cfg = _make_actor_cfg(
             annotate_guidance_point=False,
             online_guidance_point_annotation=True,
         )
-        with self.assertRaisesRegex(ValueError, "requires data.annotate_guidance_point=true"):
+        with self.assertRaisesRegex(ValueError, "requires a guidance point or grasp"):
             validate_annotation_config(bad_cfg)
 
-        # online=true with annotate_grasp_part=true -> rejected
         grasp_cfg = _make_actor_cfg(
             annotate_guidance_point=True,
             online_guidance_point_annotation=True,
         )
         grasp_cfg.data.annotate_grasp_part = True
-        with self.assertRaisesRegex(ValueError, "cannot be combined"):
+        with self.assertRaisesRegex(ValueError, "Select one online annotation mode"):
             validate_annotation_config(grasp_cfg)
+        grasp_cfg.data.annotate_guidance_point = False
+        validate_annotation_config(grasp_cfg)
+        grasp_cfg.data.annotate_grasp_colored = True
+        grasp_cfg.data.annotate_guidance_point_colored = True
+        validate_annotation_config(grasp_cfg)
 
         # noise level != clean with online=false -> rejected
         noise_cfg = _make_actor_cfg(
@@ -517,6 +522,50 @@ class OnlineGuidancePointTrainingTest(unittest.TestCase):
         )
         with self.assertRaisesRegex(ValueError, "Unsupported data.online_guidance_noise_level"):
             validate_annotation_config(invalid_noise_cfg)
+
+    def test_online_grasp_axes_match_the_renderer_on_the_actual_random_crop(self):
+        image = torch.full((1, 4, 240, 320), 80.0 / 255)
+        image[:, 3] = torch.arange(320) / 320.0
+        k = np.array([[180, 0, 160], [0, 180, 120], [0, 0, 1]], dtype=np.float32)
+        pose = np.eye(4, dtype=np.float32)
+        pose[2, 3] = 0.7
+        batch = {
+            "guidance_point_2d": torch.tensor([[[160., 120.]]]),
+            "guidance_skill_id": torch.tensor([[SKILL_ORDER.index("pick")]]),
+            "guidance_point": torch.tensor([[[0., 0., 0.7]]]),
+            "guidance_pose": torch.from_numpy(pose)[None, None],
+            "front_camera_intrinsics": torch.from_numpy(k)[None, None],
+            "front_camera_robot_base_to_camera": torch.eye(4)[None, None],
+        }
+        for colored in (False, True):
+            cfg = _make_actor_cfg(annotate_guidance_point=False)
+            cfg.data.annotate_grasp_part = True
+            cfg.data.annotate_grasp_colored = colored
+            cfg.data.annotate_guidance_point_colored = colored
+            validate_annotation_config(cfg)
+            actor = _DummyActor(device="cpu", cfg=cfg).train(True)
+            actor.camera2_transform.rgb_augment = nn.Identity()
+            with patch("src.common.vision.transforms.RandomCrop.get_params", return_value=(4, 16, 224, 224)):
+                final = actor._transform_front_training_image(image, batch)
+            # The legacy pre-crop removes 20 pixels at left before random crop.
+            expected_k = k.copy()
+            expected_k[:2, 2] -= [36, 4]
+            background = np.full((224, 224, 3), 80, dtype=np.uint8)
+            expected = render_grasp_axes(
+                background, {"guidance_point": [0., 0., 0.7], "guidance_pose": pose},
+                {"intrinsics": expected_k, "robot_base_to_camera": np.eye(4)},
+                [124, 116], "pick", colored,
+            )
+            self.assertGreater(np.any(expected != background, axis=-1).sum(), 27)
+            actual = final[0, :3].mul(255).round().byte().permute(1, 2, 0).numpy()
+            np.testing.assert_array_equal(actual, expected)
+            torch.testing.assert_close(final[:, 3], image[:, 3, 4:228, 36:260], rtol=0, atol=0)
+
+    def test_online_grasp_rejects_lmdb_without_geometry(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = _create_synthetic_lmdb(Path(directory) / "raw.lmdb")
+            with self.assertRaisesRegex(ValueError, "Online grasp axes require guidance_point"):
+                validate_online_guidance_lmdb_datasets(path, require_grasp_axes=True)
 
     def test_lmdb_validation_and_end_to_end_datasets_for_rgbd_and_image(self):
         with tempfile.TemporaryDirectory() as tmpdir:

@@ -19,6 +19,8 @@ from src.models import get_encoder
 
 from ipdb import set_trace as bp  # noqa
 from src.common.geometry import proprioceptive_quat_to_6d_rotation
+from src.common.guidance import GRASP_AXES_LOWDIM_SHAPES
+from src.common.grasp_axes import draw_grasp_axes_on_tensor_batch
 from src.common.image_annotations import draw_guidance_points_on_tensor_batch
 from src.common.vision import (
     LEGACY_224_SPATIAL_TRANSFORM,
@@ -103,6 +105,27 @@ def online_guidance_point_2d_key(cfg: DictConfig) -> str:
     return ONLINE_GUIDANCE_NOISE_LEVEL_TO_KEY[level]
 
 
+def model_uses_grasp_axes(cfg: DictConfig) -> bool:
+    """Whether policy input was trained with the final-crop axes renderer."""
+    if model_uses_online_grasp_axes(cfg):
+        return True
+    attrs = cfg.get("data", {}).get("required_lmdb_attrs") or {}
+    mode = attrs.get("image_annotation_mode")
+    return mode in {"grasp-axes-all", "grasp-axes-all-colored"}
+
+
+def model_uses_online_grasp_axes(cfg: DictConfig) -> bool:
+    return model_uses_online_guidance_point(cfg) and (
+        model_uses_grasp(cfg) or model_uses_grasp_part(cfg)
+    )
+
+
+def online_annotation_uses_skill_color(cfg: DictConfig) -> bool:
+    if model_uses_online_grasp_axes(cfg):
+        return model_uses_grasp_colored(cfg)
+    return model_uses_guidance_point_colored(cfg)
+
+
 def validate_annotation_config(cfg: DictConfig):
     observation_type = cfg.get("observation_type", None)
     uses_guidance_point = model_uses_guidance_point(cfg)
@@ -145,17 +168,17 @@ def validate_annotation_config(cfg: DictConfig):
             f"Unsupported data.online_guidance_noise_level={online_noise_level!r}; "
             f"expected one of {tuple(ONLINE_GUIDANCE_NOISE_LEVEL_TO_KEY)}."
         )
-    if uses_online_guidance_point and not uses_guidance_point:
+    if uses_online_guidance_point and not (uses_guidance_point or uses_grasp or uses_grasp_part):
         raise ValueError(
             "data.online_guidance_point_annotation=true requires "
-            "data.annotate_guidance_point=true."
+            "a guidance point or grasp annotation mode."
         )
-    if uses_online_guidance_point and (uses_grasp or uses_grasp_part):
+    if uses_online_guidance_point and uses_guidance_point and (uses_grasp or uses_grasp_part):
         raise ValueError(
-            "data.online_guidance_point_annotation=true is only supported for "
-            "2D guidance points and cannot be combined with data.annotate_grasp "
-            "or data.annotate_grasp_part."
+            "Select one online annotation mode: guidance point or grasp axes."
         )
+    if model_uses_online_grasp_axes(cfg) and online_noise_level != "clean":
+        raise ValueError("Online grasp axes require data.online_guidance_noise_level=clean.")
     if online_noise_level != "clean" and not uses_online_guidance_point:
         raise ValueError(
             f"data.online_guidance_noise_level={online_noise_level!r} requires "
@@ -351,7 +374,8 @@ class Actor(torch.nn.Module, PrintParamCountMixin, metaclass=PostInitCaller):
         # Regularization
         self.augment_image = cfg.data.augment_image
         self.online_guidance_point_annotation = model_uses_online_guidance_point(cfg)
-        self.annotate_guidance_point_colored = model_uses_guidance_point_colored(cfg)
+        self.online_grasp_axes = model_uses_online_grasp_axes(cfg)
+        self.annotate_guidance_point_colored = online_annotation_uses_skill_color(cfg)
         self.image_spatial_transform = cfg.data.get(
             "image_spatial_transform", LEGACY_224_SPATIAL_TRANSFORM
         )
@@ -1057,6 +1081,21 @@ class Actor(torch.nn.Module, PrintParamCountMixin, metaclass=PostInitCaller):
                 device=image2.device, dtype=torch.long
             )
             skill_ids = skill_ids.reshape(image2.shape[0])
+
+        if self.online_grasp_axes:
+            # A second point at (0, 0) tracks the image-space translation of K
+            # through exactly the same spatial sampling as the actual target.
+            points_and_origin = torch.stack((points_2d, torch.zeros_like(points_2d)), dim=1)
+            transformed_image2, transformed = self.camera2_transform.forward_with_points(
+                image2, points_and_origin
+            )
+            geometry = {
+                key: batch[key].reshape((image2.shape[0],) + shape)
+                for key, shape in GRASP_AXES_LOWDIM_SHAPES.items()
+            }
+            return draw_grasp_axes_on_tensor_batch(
+                transformed_image2, transformed[:, 0], geometry, transformed[:, 1], skill_ids
+            )
 
         transformed_image2, transformed_points_2d = (
             self.camera2_transform.forward_with_points(image2, points_2d)

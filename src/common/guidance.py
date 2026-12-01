@@ -18,6 +18,12 @@ from src.common.eepose import ROBOT_BASE, SIM_LOCAL
 
 GUIDANCE_FRAME = ROBOT_BASE
 GUIDANCE_SCHEMA_VERSION = 2
+GRASP_AXES_LOWDIM_SHAPES = {
+    "guidance_point": (3,),
+    "guidance_pose": (4, 4),
+    "front_camera_intrinsics": (3, 3),
+    "front_camera_robot_base_to_camera": (4, 4),
+}
 
 
 def normalize_guidance_frame(value: Any) -> str:

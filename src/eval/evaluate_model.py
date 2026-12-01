@@ -30,6 +30,7 @@ from src.behavior.base import (
     model_uses_grasp,
     model_uses_grasp_colored,
     model_uses_grasp_part,
+    model_uses_grasp_axes,
     model_uses_guidance_point,
     model_uses_guidance_point_colored,
     validate_annotation_config,
@@ -597,6 +598,7 @@ def _resolve_eval_annotation_settings(
     uses_grasp = model_uses_grasp(cfg)
     uses_grasp_colored = model_uses_grasp_colored(cfg)
     uses_grasp_part = model_uses_grasp_part(cfg)
+    uses_grasp_axes = model_uses_grasp_axes(cfg)
 
     return {
         "annotate_skill": bool(args.annotate_skill),
@@ -604,6 +606,7 @@ def _resolve_eval_annotation_settings(
         "policy_annotate_guidance_point": uses_guidance_point,
         "policy_annotate_grasp": uses_grasp,
         "policy_grasp_part_annotate": uses_grasp_part,
+        "policy_grasp_axes_mode": uses_grasp_axes,
         "policy_guidance_point_colored": uses_guidance_point_colored,
         "policy_grasp_annotation_colored": uses_grasp_colored,
         # These five values control images persisted in the rollout pickle.
@@ -627,6 +630,7 @@ def _print_eval_annotation_resolution(resolved: Dict[str, Any]) -> None:
         f"guidance_point={resolved['policy_annotate_guidance_point']} "
         f"grasp={resolved['policy_annotate_grasp']} "
         f"grasp_part={resolved['policy_grasp_part_annotate']} "
+        f"grasp_axes={resolved['policy_grasp_axes_mode']} "
         f"guidance_point_colored={resolved['policy_guidance_point_colored']} "
         f"grasp_colored={resolved['policy_grasp_annotation_colored']}"
     )
@@ -1725,6 +1729,8 @@ if __name__ == "__main__":
                         grasp_annotation_colored=resolved_eval_annotations["grasp_annotation_colored"],
                         model_guidance_point_colored=resolved_eval_annotations["policy_guidance_point_colored"],
                         model_grasp_annotation_colored=resolved_eval_annotations["policy_grasp_annotation_colored"],
+                        model_grasp_part_annotate=resolved_eval_annotations["policy_grasp_part_annotate"],
+                        model_grasp_axes_mode=resolved_eval_annotations["policy_grasp_axes_mode"],
                         skill_on_image=resolved_eval_annotations["skill_on_image"],
                         provide_skill_input=requires_skill_input,
                         # Skill/tracking statistics are data products, not video

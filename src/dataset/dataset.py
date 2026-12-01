@@ -6,6 +6,7 @@ import numpy as np
 import torch
 
 import src.common.geometry as C
+from src.common.guidance import GRASP_AXES_LOWDIM_SHAPES
 from src.common.control import ControlMode
 from src.common.skills import (
     skill_onehot_to_gripper_action_vector,
@@ -168,6 +169,21 @@ def _extract_guidance_point_2d(
     return torch.from_numpy(np.ascontiguousarray(points_2d)), has_finite
 
 
+def _load_grasp_axes_geometry(dataset, combined_data):
+    if not dataset.load_guidance_point_2d:
+        raise ValueError("Online grasp axes require load_guidance_point_2d.")
+    points = combined_data[dataset.guidance_point_2d_key]
+    finite = dataset.observation_valid & np.isfinite(points).all(axis=-1)
+    for key, shape in GRASP_AXES_LOWDIM_SHAPES.items():
+        value = np.asarray(combined_data[key], dtype=np.float32)
+        if value.shape != (len(finite),) + shape:
+            raise ValueError(f"Invalid online grasp geometry shape for {key}: {value.shape}")
+        finite &= np.isfinite(value.reshape(len(finite), -1)).all(axis=1)
+        dataset.train_data[key] = torch.from_numpy(value)
+    if not finite.any():
+        raise ValueError("Online grasp axes require finite geometry on a valid observation frame.")
+
+
 class ImageDataset(BaseSequenceDataset):
     def __init__(
         self,
@@ -190,6 +206,7 @@ class ImageDataset(BaseSequenceDataset):
         load_guidance_point_2d: bool = False,
         guidance_point_2d_key: str = "guidance_point_2d",
         include_guidance_skill_id: bool = False,
+        load_grasp_axes: bool = False,
     ):
         super().__init__(
             dataset_paths=dataset_paths,
@@ -211,6 +228,7 @@ class ImageDataset(BaseSequenceDataset):
             load_skill_metadata or include_skill_input or include_guidance_skill_id
         )
         self.load_guidance_point_2d = load_guidance_point_2d
+        self.load_grasp_axes = load_grasp_axes
         self.guidance_point_2d_key = guidance_point_2d_key
         self.non_image_keys = [
             "robot_state",
@@ -222,6 +240,8 @@ class ImageDataset(BaseSequenceDataset):
             self.non_image_keys.append("skill")
         if self.load_guidance_point_2d:
             self.non_image_keys.append(self.guidance_point_2d_key)
+        if self.load_grasp_axes:
+            self.non_image_keys.extend(GRASP_AXES_LOWDIM_SHAPES)
         self.image_keys = ["color_image1", "color_image2"]
 
         control_mode_key = "pos" if control_mode == ControlMode.relative else control_mode
@@ -276,6 +296,8 @@ class ImageDataset(BaseSequenceDataset):
                 combined_data["color_image2"]
             ).permute(0, 3, 1, 2)
 
+        if self.load_grasp_axes:
+            _load_grasp_axes_geometry(self, combined_data)
         self.has_finite_guidance_point_2d = False
         if self.load_guidance_point_2d:
             (
@@ -350,6 +372,9 @@ class ImageDataset(BaseSequenceDataset):
             nsample["guidance_point_2d"] = nsample["guidance_point_2d"][: self.obs_horizon, :]
         if self.include_guidance_skill_id:
             nsample["guidance_skill_id"] = nsample["guidance_skill_id"][: self.obs_horizon]
+        if self.load_grasp_axes:
+            for key in GRASP_AXES_LOWDIM_SHAPES:
+                nsample[key] = nsample[key][: self.obs_horizon]
         nsample["action"] = nsample["action"][self.first_action_idx : self.final_action_idx, :].clone()
         nsample["action_valid_mask"] = action_valid_mask(
             self.pred_horizon,
@@ -407,6 +432,7 @@ class RGBDDataset(BaseSequenceDataset):
         load_guidance_point_2d: bool = False,
         guidance_point_2d_key: str = "guidance_point_2d",
         include_guidance_skill_id: bool = False,
+        load_grasp_axes: bool = False,
     ):
         super().__init__(
             dataset_paths=dataset_paths,
@@ -433,6 +459,7 @@ class RGBDDataset(BaseSequenceDataset):
             load_skill_metadata or include_skill_input or include_guidance_skill_id
         )
         self.load_guidance_point_2d = load_guidance_point_2d
+        self.load_grasp_axes = load_grasp_axes
         self.guidance_point_2d_key = guidance_point_2d_key
         self.non_image_keys = [
             "robot_state",
@@ -444,6 +471,8 @@ class RGBDDataset(BaseSequenceDataset):
             self.non_image_keys.append("skill")
         if self.load_guidance_point_2d:
             self.non_image_keys.append(self.guidance_point_2d_key)
+        if self.load_grasp_axes:
+            self.non_image_keys.extend(GRASP_AXES_LOWDIM_SHAPES)
         self.image_keys = ["color_image1", "color_image2"]
         self.depth_keys = ["depth_image1", "depth_image2"]
 
@@ -516,6 +545,8 @@ class RGBDDataset(BaseSequenceDataset):
                 combined_data["depth_image2"]
             ).to(dtype=torch.float32).unsqueeze(1)
 
+        if self.load_grasp_axes:
+            _load_grasp_axes_geometry(self, combined_data)
         self.has_finite_guidance_point_2d = False
         if self.load_guidance_point_2d:
             (
@@ -598,6 +629,9 @@ class RGBDDataset(BaseSequenceDataset):
             nsample["guidance_point_2d"] = nsample["guidance_point_2d"][: self.obs_horizon, :]
         if self.include_guidance_skill_id:
             nsample["guidance_skill_id"] = nsample["guidance_skill_id"][: self.obs_horizon]
+        if self.load_grasp_axes:
+            for key in GRASP_AXES_LOWDIM_SHAPES:
+                nsample[key] = nsample[key][: self.obs_horizon]
         nsample["action"] = nsample["action"][self.first_action_idx : self.final_action_idx, :].clone()
         nsample["action_valid_mask"] = action_valid_mask(
             self.pred_horizon,

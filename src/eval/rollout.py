@@ -20,6 +20,7 @@ from src.behavior.base import (
     model_requires_skill_input,
     model_uses_grasp,
     model_uses_grasp_colored,
+    model_uses_grasp_axes,
     model_uses_guidance_point,
     model_uses_guidance_point_colored,
 )
@@ -29,6 +30,7 @@ from src.common.skills import (
     skill_onehot_to_gripper_action_vector,
 )
 from src.common.image_annotations import resize_guidance_point_for_image
+from src.common.grasp_axes import render_grasp_axes
 from src.visualization.render_mp4 import create_in_memory_mp4
 from src.common.context import suppress_all_output
 from src.common.tasks import task2idx
@@ -45,6 +47,7 @@ from src.common.gripper import (
 )
 from src.common.files import get_processed_path, trajectory_save_dir
 from src.data_collection.io import save_raw_rollout
+from src.data_collection.pickle_contract import center_crop_camera_calibration
 from src.data_processing.utils import filter_and_concat_robot_state
 from src.data_processing.utils import resize, resize_crop
 from tensordict import TensorDict
@@ -61,6 +64,7 @@ from src.eval.skill_annotation_util import (
     draw_skill_on_image,
     get_annotation_bundle_all_envs,
     reset_skill_annotator,
+    project_3d_to_2d,
 )
 from src.eval.annotation_noise import (
     AnnotationNoiseConfig,
@@ -531,7 +535,45 @@ def _draw_grasp_part_annotations_for_all_envs(
     annotate_wrist_camera: bool,
     guidance_point_colored: bool = False,
     grasp_annotation_colored: bool = False,
+    grasp_axes_mode: bool = False,
 ):
+    if grasp_axes_mode:
+        # The axes LMDB was rendered on the final 224x224 front-camera crop.
+        # Draw into that exact crop; FrontCameraTransform will subsequently
+        # select the same pixels without resampling the one-pixel arrows.
+        if "color_image2" not in video_obs:
+            raise ValueError("Grasp-axes policy requires a front RGB image")
+        image_batch = video_obs["color_image2"].cpu().numpy()
+        annotated_batch = image_batch.copy()
+        for env_idx, bundle in enumerate(annotation_bundles):
+            frame = annotated_batch[env_idx]
+            height, width = frame.shape[:2]
+            if height < 224 or width < 224:
+                raise ValueError(f"Grasp-axes front image too small: {frame.shape}")
+            top, left = (height - 224) // 2, (width - 224) // 2
+            camera = bundle.get("camera_info", {}).get("color_image2")
+            if camera is None or tuple(camera["image_size"]) != (width, height):
+                raise ValueError("Grasp-axes front calibration does not match policy pixels")
+            camera = center_crop_camera_calibration(camera, 224)
+            point = bundle.get("guidance_point")
+            pixel = None if point is None else project_3d_to_2d(point, camera)
+            crop = frame[top:top + 224, left:left + 224]
+            skill = bundle.get("skill")
+            # The all-frame dataset draws the pose triad in every skill phase,
+            # not just pick/place as in the earlier pilot dataset.
+            displayed = dict(bundle)
+            displayed["guidance_point_clean"] = point
+            displayed["guidance_pose_clean"] = bundle.get("guidance_pose")
+            rendered = render_grasp_axes(
+                crop, displayed, camera, pixel, skill, grasp_annotation_colored,
+                noise_level="clean",
+            )
+            annotated_batch[env_idx, top:top + 224, left:left + 224] = rendered
+        video_obs["color_image2"] = torch.from_numpy(annotated_batch).to(
+            video_obs["color_image2"].device
+        )
+        return
+
     image_keys = ["color_image2"]
     if annotate_wrist_camera:
         image_keys.append("color_image1")
@@ -584,14 +626,18 @@ def _apply_policy_visual_annotations(
     grasp_part_annotate: bool,
     guidance_point_colored: bool,
     grasp_annotation_colored: bool,
+    grasp_axes_mode: bool = False,
 ):
-    if grasp_part_annotate:
+    if grasp_axes_mode and not (grasp_part_annotate or annotate_grasp):
+        raise ValueError("Grasp-axes checkpoint must enable grasp annotation")
+    if grasp_part_annotate or grasp_axes_mode:
         _draw_grasp_part_annotations_for_all_envs(
             obs,
             annotation_bundles,
             annotate_wrist_camera=annotate_wrist_camera,
             guidance_point_colored=guidance_point_colored,
             grasp_annotation_colored=grasp_annotation_colored,
+            grasp_axes_mode=grasp_axes_mode,
         )
         return
 
@@ -943,6 +989,8 @@ def rollout(
     grasp_annotation_colored: bool = False,
     model_guidance_point_colored: bool = False,
     model_grasp_annotation_colored: bool = False,
+    model_grasp_part_annotate: bool = False,
+    model_grasp_axes_mode: bool = False,
     skill_on_image: bool = False,
     annotate_wrist_camera: bool = False,
     provide_skill_input: bool = False,
@@ -1008,6 +1056,7 @@ def rollout(
         or guidance_point_on_image
         or grasp_annotation_on_image
         or grasp_part_annotate
+        or model_grasp_part_annotate
         or provide_skill_input
         or collect_skill_stats
         or state_bank_recorder is not None
@@ -1126,9 +1175,10 @@ def rollout(
         annotate_wrist_camera=annotate_wrist_camera,
         annotate_guidance_point=annotate_guidance_point,
         annotate_grasp=annotate_grasp,
-        grasp_part_annotate=grasp_part_annotate,
+        grasp_part_annotate=model_grasp_part_annotate or grasp_part_annotate,
         guidance_point_colored=model_guidance_point_colored,
         grasp_annotation_colored=model_grasp_annotation_colored,
+        grasp_axes_mode=model_grasp_axes_mode,
     )
     _attach_skill_tensor_to_obs(obs, actor, initial_skills)
 
@@ -1450,9 +1500,10 @@ def rollout(
             annotate_wrist_camera=annotate_wrist_camera,
             annotate_guidance_point=annotate_guidance_point,
             annotate_grasp=annotate_grasp,
-            grasp_part_annotate=grasp_part_annotate,
+            grasp_part_annotate=model_grasp_part_annotate or grasp_part_annotate,
             guidance_point_colored=model_guidance_point_colored,
             grasp_annotation_colored=model_grasp_annotation_colored,
+            grasp_axes_mode=model_grasp_axes_mode,
         )
         _attach_skill_tensor_to_obs(obs, actor, current_skills)
 
@@ -1720,6 +1771,8 @@ def calculate_success_rate(
     grasp_annotation_colored: bool = False,
     model_guidance_point_colored: bool = False,
     model_grasp_annotation_colored: bool = False,
+    model_grasp_part_annotate: bool = False,
+    model_grasp_axes_mode: bool = False,
     skill_on_image: bool = False,
     annotate_wrist_camera: bool = False,
     provide_skill_input: bool = False,
@@ -1787,7 +1840,7 @@ def calculate_success_rate(
     tracking_workspace_counts = new_tracking_workspace_counts()
     if tracking_metric_type is None:
         tracking_metric_type = (
-            "pose" if grasp_part_annotate or annotate_grasp else "position"
+            "pose" if grasp_part_annotate or model_grasp_part_annotate or annotate_grasp else "position"
         )
     if tracking_metric_type not in {"position", "pose"}:
         raise ValueError(f"Unsupported tracking metric type: {tracking_metric_type}")
@@ -1876,6 +1929,8 @@ def calculate_success_rate(
             grasp_annotation_colored=grasp_annotation_colored,
             model_guidance_point_colored=model_guidance_point_colored,
             model_grasp_annotation_colored=model_grasp_annotation_colored,
+            model_grasp_part_annotate=model_grasp_part_annotate,
+            model_grasp_axes_mode=model_grasp_axes_mode,
             skill_on_image=skill_on_image,
             annotate_wrist_camera=annotate_wrist_camera,
             provide_skill_input=provide_skill_input,
@@ -2481,6 +2536,8 @@ def do_rollout_evaluation(
         grasp_annotation_colored=grasp_annotation_colored,
         model_guidance_point_colored=model_guidance_point_colored,
         model_grasp_annotation_colored=model_grasp_annotation_colored,
+        model_grasp_part_annotate=model_uses_grasp_part(config),
+        model_grasp_axes_mode=model_uses_grasp_axes(config),
     )
     success_rate = rollout_stats.success_rate
     best_success_rate = max(best_success_rate, success_rate)

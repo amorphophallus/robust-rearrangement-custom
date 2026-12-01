@@ -42,6 +42,8 @@ from src.behavior.base import (
     model_uses_guidance_point,
     model_uses_guidance_point_colored,
     model_uses_online_guidance_point,
+    model_uses_online_grasp_axes,
+    online_annotation_uses_skill_color,
     online_guidance_point_2d_key,
     validate_annotation_config,
 )
@@ -661,7 +663,7 @@ def configure_observation_annotation_flags(cfg: DictConfig):
 
 
 def validate_guidance_point_dataset(cfg: DictConfig, dataset):
-    if not model_uses_guidance_point(cfg):
+    if not (model_uses_guidance_point(cfg) or model_uses_online_grasp_axes(cfg)):
         return
 
     if cfg.observation_type not in {"image", "rgbd"}:
@@ -727,7 +729,8 @@ def build_dataset_for_observation_type(
         cfg.observation_type,
     )
     include_skill_input = model_requires_skill_input(cfg)
-    load_skill_metadata = model_uses_guidance_point(cfg)
+    load_grasp_axes = model_uses_online_grasp_axes(cfg)
+    load_skill_metadata = model_uses_guidance_point(cfg) or load_grasp_axes
     load_guidance_point_2d = model_uses_online_guidance_point(cfg)
     guidance_point_2d_key = (
         online_guidance_point_2d_key(cfg)
@@ -735,7 +738,7 @@ def build_dataset_for_observation_type(
         else "guidance_point_2d"
     )
     include_guidance_skill_id = (
-        load_guidance_point_2d and model_uses_guidance_point_colored(cfg)
+        load_guidance_point_2d and online_annotation_uses_skill_color(cfg)
     )
 
     if cfg.observation_type == "image":
@@ -748,6 +751,7 @@ def build_dataset_for_observation_type(
             load_guidance_point_2d=load_guidance_point_2d,
             guidance_point_2d_key=guidance_point_2d_key,
             include_guidance_skill_id=include_guidance_skill_id,
+            load_grasp_axes=load_grasp_axes,
         )
     if cfg.observation_type == "rgbd":
         return RGBDDataset(
@@ -760,6 +764,7 @@ def build_dataset_for_observation_type(
             load_guidance_point_2d=load_guidance_point_2d,
             guidance_point_2d_key=guidance_point_2d_key,
             include_guidance_skill_id=include_guidance_skill_id,
+            load_grasp_axes=load_grasp_axes,
         )
     if cfg.observation_type == "state":
         return StateDataset(
@@ -1529,7 +1534,8 @@ def main(cfg: DictConfig):
                 validate_online_guidance_lmdb_datasets(
                     data_path,
                     guidance_point_key=online_guidance_point_2d_key(cfg),
-                    require_skill=model_uses_guidance_point_colored(cfg),
+                    require_skill=online_annotation_uses_skill_color(cfg) or model_uses_online_grasp_axes(cfg),
+                    require_grasp_axes=model_uses_online_grasp_axes(cfg),
                 )
         if cfg.data.get("gripper_action_vector", False):
             validate_gp_skill_gripper_vector_source(data_path)
