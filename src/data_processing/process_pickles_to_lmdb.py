@@ -1316,6 +1316,7 @@ def main():
         "image_annotation_mode": args.image_annotation_mode,
         "source_image_annotation_mode": args.require_source_image_annotation_mode,
         "annotation_source": args.annotation_source,
+        "annotation_2d_coordinate_space": "stored_front_image_pixels",
         "fixed_guidance_noise_required": args.require_fixed_guidance_noise,
         "guidance_noise_level": args.guidance_noise_level,
         "guidance_2d_out_of_bounds_policy": "nearest_in_bounds_pixel",

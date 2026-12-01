@@ -52,6 +52,7 @@ from src.data_processing.utils import resize, resize_crop
 from src.data_processing.utils import clip_quat_xyzw_magnitude
 from src.data_processing.offline_image_annotations import annotate_observation_image
 from src.data_collection.pickle_contract import (
+    center_crop_offsets,
     center_crop_observation_images,
     normalize_depth_meters,
 )
@@ -70,6 +71,10 @@ TIMESERIES_KEYS = (
     "parts_poses",
     "guidance_point",
     "guidance_point_2d",
+    "guidance_pose",
+    "guidance_gripper_width",
+    "grasp_center_2d",
+    "grasp_corners_2d",
     "guidance_point_n2",
     "guidance_point_2d_n2",
     "guidance_point_n4",
@@ -373,6 +378,8 @@ def process_pickle_file(
     # Extract the observations from the pickle file and convert to 6D rotation
     color_image1 = np.array([o["color_image1"] for o in obs], dtype=np.uint8)
     color_image2 = np.array([o["color_image2"] for o in obs], dtype=np.uint8)
+    front_height, front_width = color_image2.shape[1:3]
+    front_pixel_transform = np.eye(3, dtype=np.float32)
 
     # Backward compatibility: older pickles may not include depth images.
     sample_depth1 = obs[0].get("depth_image1", None)
@@ -402,6 +409,8 @@ def process_pickle_file(
         raise ValueError("resize_image and image_size cannot be used together.")
 
     if image_size is not None:
+        top, left = center_crop_offsets(front_height, front_width, image_size)
+        front_pixel_transform[:2, 2] = (-left, -top)
         (
             color_image1,
             color_image2,
@@ -417,6 +426,13 @@ def process_pickle_file(
 
     if resize_image:
         if color_image1.shape[1:] != (240, 320, 3):
+            resized_width = int(240 * (front_width / front_height))
+            front_pixel_transform[0, 0] = resized_width / front_width
+            front_pixel_transform[1, 1] = 240 / front_height
+            front_pixel_transform[:2, 2] = (
+                (front_pixel_transform[0, 0] - 1) / 2 - max(0, (resized_width - 320) // 2),
+                (front_pixel_transform[1, 1] - 1) / 2,
+            )
             # Resize only if the shape is not already correct
             color_image1 = resize(color_image1)
             color_image2 = resize_crop(color_image2)
@@ -463,12 +479,14 @@ def process_pickle_file(
         else np.array([], dtype=np.float32)
     )
 
-    def observation_array(key, shape, *, camera_key=None):
+    def observation_array(key, shape, *, fallback=None, nested_keys=()):
         values = []
         for observation in obs:
             value = observation.get(key)
-            if camera_key is not None:
-                value = value.get(camera_key) if isinstance(value, dict) else None
+            if value is None and fallback is not None:
+                value = observation.get(fallback)
+            for nested_key in nested_keys:
+                value = value.get(nested_key) if isinstance(value, dict) else None
             if value is None:
                 values.append(np.full(shape, np.nan, dtype=np.float32))
                 continue
@@ -481,18 +499,36 @@ def process_pickle_file(
             values.append(array)
         return np.asarray(values, dtype=np.float32)
 
-    guidance_point = observation_array("guidance_point_clean", (3,))
-    guidance_point_2d = observation_array(
-        "guidance_point_2d", (2,), camera_key="color_image2"
+    def front_pixels(points, *, require_visible):
+        pixels = points @ front_pixel_transform[:2, :2].T + front_pixel_transform[:2, 2]
+        if require_visible:
+            height, width = color_image2.shape[1:3]
+            visible = ((pixels >= 0) & (pixels < [width, height])).all(axis=-1)
+            pixels[~visible] = np.nan
+        return pixels
+
+    def front_point(key):
+        return front_pixels(
+            observation_array(key, (2,), nested_keys=("color_image2",)),
+            require_visible=True,
+        )
+
+    guidance_point = observation_array("guidance_point_clean", (3,), fallback="guidance_point")
+    guidance_point_2d = front_point("guidance_point_2d")
+    guidance_pose = observation_array("guidance_pose_clean", (4, 4), fallback="guidance_pose")
+    guidance_gripper_width = observation_array("guidance_gripper_width", ())
+    grasp_center_2d = front_pixels(
+        observation_array("grasp_annotation_2d", (2,), nested_keys=("color_image2", "center")),
+        require_visible=True,
+    )
+    grasp_corners_2d = front_pixels(
+        observation_array("grasp_annotation_2d", (4, 2), nested_keys=("color_image2", "corners")),
+        require_visible=False,
     )
     guidance_point_n2 = observation_array("guidance_point_n2", (3,))
-    guidance_point_2d_n2 = observation_array(
-        "guidance_point_2d_n2", (2,), camera_key="color_image2"
-    )
+    guidance_point_2d_n2 = front_point("guidance_point_2d_n2")
     guidance_point_n4 = observation_array("guidance_point_n4", (3,))
-    guidance_point_2d_n4 = observation_array(
-        "guidance_point_2d_n4", (2,), camera_key="color_image2"
-    )
+    guidance_point_2d_n4 = front_point("guidance_point_2d_n4")
     guidance_point_noise_standard = observation_array(
         "guidance_point_noise_standard", (3,)
     )
@@ -513,6 +549,8 @@ def process_pickle_file(
         front_extrinsics = np.full((4, 4), np.nan, dtype=np.float32)
     if front_intrinsics.shape != (3, 3):
         front_intrinsics = np.full((3, 3), np.nan, dtype=np.float32)
+    else:
+        front_intrinsics = front_pixel_transform @ front_intrinsics
     if front_extrinsics.shape != (4, 4):
         front_extrinsics = np.full((4, 4), np.nan, dtype=np.float32)
     front_camera_intrinsics = np.repeat(
@@ -682,6 +720,10 @@ def process_pickle_file(
         "parts_poses": parts_poses,
         "guidance_point": guidance_point,
         "guidance_point_2d": guidance_point_2d,
+        "guidance_pose": guidance_pose,
+        "guidance_gripper_width": guidance_gripper_width,
+        "grasp_center_2d": grasp_center_2d,
+        "grasp_corners_2d": grasp_corners_2d,
         "guidance_point_n2": guidance_point_n2,
         "guidance_point_2d_n2": guidance_point_2d_n2,
         "guidance_point_n4": guidance_point_n4,

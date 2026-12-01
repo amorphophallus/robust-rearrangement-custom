@@ -5,6 +5,8 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+import numpy as np
+
 from src.data_processing.process_pickles import process_pickle_file
 from scripts.data_collection.collect_furniturebench import evaluation_environment
 
@@ -82,6 +84,53 @@ class FurnitureBenchDataCollectionCliTest(unittest.TestCase):
                     noop_threshold=0.0,
                     required_source_image_annotation_mode="none",
                 )
+
+    def test_no_condition_keeps_geometry_aligned_to_stored_front_pixels(self):
+        rgb = np.arange(8 * 10 * 3, dtype=np.uint8).reshape(8, 10, 3)
+        depth = np.ones((8, 10), dtype=np.float32)
+        pose = np.eye(4, dtype=np.float32)
+        pose[2, 3] = 1
+        intrinsics = np.array([[8, 0, 5], [0, 8, 4], [0, 0, 1]], dtype=np.float32)
+        corners = np.array([[4, 3], [6, 3], [6, 5], [4, 5]], dtype=np.float32)
+        observation = {
+            "color_image1": rgb,
+            "color_image2": rgb,
+            "depth_image1": depth,
+            "depth_image2": depth,
+            "robot_state": [0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0.08],
+            "skill": "pick",
+            "guidance_point": [0, 0, 1],
+            "guidance_point_2d": {"color_image2": [5, 4]},
+            "guidance_pose": pose,
+            "guidance_gripper_width": 0.04,
+            "grasp_annotation_2d": {"color_image2": {"center": [5, 4], "corners": corners}},
+        }
+        trajectory = {
+            "task": "one_leg",
+            "success": True,
+            "annotation_source": "scripted",
+            "image_annotation_mode": "none",
+            "observations": [observation, {k: v for k, v in observation.items()
+                                          if not k.startswith(("guidance_", "grasp_"))}],
+            "actions": [[0, 0, 0, 0, 0, 0, 1, -1]] * 2,
+            "camera_info": {"front_camera": {
+                "intrinsics": intrinsics, "robot_base_to_camera": np.eye(4),
+            }},
+        }
+        converted = process_pickle_file(
+            Path("test.pkl"), 0, calculate_pos_action_from_delta=True, image_size=6,
+            required_source_image_annotation_mode="none", required_annotation_source="scripted",
+            trajectory_data=trajectory,
+        )
+        np.testing.assert_array_equal(converted["color_image2"][0], rgb[1:7, 2:8])
+        np.testing.assert_array_equal(converted["guidance_point"][0], [0, 0, 1])
+        np.testing.assert_array_equal(converted["guidance_point_2d"][0], [3, 3])
+        np.testing.assert_array_equal(converted["guidance_pose"][0], pose)
+        np.testing.assert_array_equal(converted["grasp_center_2d"][0], [3, 3])
+        np.testing.assert_array_equal(converted["grasp_corners_2d"][0], corners - [2, 1])
+        np.testing.assert_array_equal(converted["front_camera_intrinsics"][0, :2, 2], [3, 3])
+        self.assertAlmostEqual(float(converted["guidance_gripper_width"][0]), 0.04)
+        self.assertTrue(np.isnan(converted["guidance_pose"][1]).all())
 
 
 if __name__ == "__main__":
