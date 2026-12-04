@@ -79,3 +79,38 @@ def test_episode_selection_rejects_missing_tasks(tmp_path):
 
     with pytest.raises(ValueError, match="missing tasks"):
         apply_episode_selection_index(manifest, index_path)
+def test_episode_selection_normalizes_prefixed_automate_tasks(tmp_path):
+    manifest = [
+        _ref(0, "automate_insertion_00001", "AutoMate"),
+        _ref(1, "automate_insertion_00001", "AutoMate"),
+        _ref(2, "automate_insertion_00002", "AutoMate"),
+        _ref(3, "automate_insertion_00002", "AutoMate"),
+        _ref(4, "automate_insertion_00003", "AutoMate"),
+        _ref(5, "automate_insertion_00003", "AutoMate"),
+    ]
+    index_path = tmp_path / "index.json"
+    _write_index(index_path, ["00001", "00002"])
+
+    selected = apply_episode_selection_index(manifest, index_path)
+    assert [ref.task for ref in selected] == [
+        "automate_insertion_00001",
+        "automate_insertion_00001",
+        "automate_insertion_00002",
+        "automate_insertion_00002",
+    ]
+
+
+def test_episode_selection_rejects_colliding_normalized_automate_tasks(tmp_path):
+    manifest = [
+        _ref(0, "00001", "AutoMate"),
+        _ref(1, "automate_insertion_00001", "AutoMate"),
+        _ref(2, "00002", "AutoMate"),
+        _ref(3, "00002", "AutoMate"),
+        _ref(4, "00003", "AutoMate"),
+        _ref(5, "00003", "AutoMate"),
+    ]
+    index_path = tmp_path / "index.json"
+    _write_index(index_path, ["00001", "00002"])
+
+    with pytest.raises(ValueError, match="colliding normalized task"):
+        apply_episode_selection_index(manifest, index_path)

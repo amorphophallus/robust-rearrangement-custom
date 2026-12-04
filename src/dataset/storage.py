@@ -1,5 +1,6 @@
 import json
 import os
+import re
 from pathlib import Path
 from typing import Dict, List, Optional, Union
 
@@ -98,6 +99,19 @@ def combine_episode_subset(
     )
 
 
+_AUTOMATE_TASK_PATTERN = re.compile(r"^automate_insertion_(\d{5,})$")
+
+
+def _selection_task_key(source, task):
+    """Return the stable task identifier used by an episode-selection index."""
+    task = str(task)
+    if source == "AutoMate":
+        match = _AUTOMATE_TASK_PATTERN.fullmatch(task)
+        if match is not None:
+            return match.group(1)
+    return task
+
+
 def apply_episode_selection_index(manifest, selection_index):
     if selection_index is None:
         return manifest
@@ -125,29 +139,37 @@ def apply_episode_selection_index(manifest, selection_index):
             )
 
         input_tasks = {ref.task for ref in source_refs}
+        input_task_keys = {
+            _selection_task_key(source, task) for task in input_tasks
+        }
+        if len(input_task_keys) != len(input_tasks):
+            raise ValueError(
+                f"Episode selection for {source!r} has colliding normalized task "
+                "identifiers."
+            )
         include_tasks = {str(task) for task in rule["include_tasks"]}
         exclude_tasks = {str(task) for task in rule.get("exclude_tasks", [])}
         if include_tasks & exclude_tasks:
             raise ValueError(
                 f"Episode selection for {source!r} includes and excludes the same task."
             )
-        if missing := include_tasks - input_tasks:
+        if missing := include_tasks - input_task_keys:
             raise ValueError(
                 f"Episode selection for {source!r} references missing tasks: "
                 f"{sorted(missing)}"
             )
-        if exclude_tasks and include_tasks | exclude_tasks != input_tasks:
+        if exclude_tasks and include_tasks | exclude_tasks != input_task_keys:
             raise ValueError(
                 f"Episode selection for {source!r} does not partition the input tasks."
             )
 
         expected_input_tasks = rule.get("expected_input_task_count")
-        if expected_input_tasks is not None and len(input_tasks) != int(
+        if expected_input_tasks is not None and len(input_task_keys) != int(
             expected_input_tasks
         ):
             raise ValueError(
                 f"Episode selection for {source!r} expected {expected_input_tasks} "
-                f"input tasks, found {len(input_tasks)}."
+                f"input tasks, found {len(input_task_keys)}."
             )
         expected_input_episodes = rule.get("expected_input_episode_count")
         if expected_input_episodes is not None and len(source_refs) != int(
@@ -161,10 +183,13 @@ def apply_episode_selection_index(manifest, selection_index):
         selected = [
             ref
             for ref in selected
-            if ref.source != source or ref.task in include_tasks
+            if ref.source != source
+            or _selection_task_key(source, ref.task) in include_tasks
         ]
         output_refs = [ref for ref in selected if ref.source == source]
-        output_tasks = {ref.task for ref in output_refs}
+        output_tasks = {
+            _selection_task_key(source, ref.task) for ref in output_refs
+        }
         expected_output_tasks = rule.get("expected_output_task_count")
         if expected_output_tasks is not None and len(output_tasks) != int(
             expected_output_tasks
