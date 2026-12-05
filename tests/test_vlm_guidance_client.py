@@ -1,11 +1,14 @@
 import json
 
 import numpy as np
+import pytest
 import requests
 
 from src.eval.vlm_guidance import (
     VLMGuidanceClient,
+    VLMGuidanceError,
     policy_bundles_from_vlm,
+    resolve_policy_depth_contract,
 )
 
 
@@ -235,6 +238,64 @@ def test_client_validates_ready_policy_version():
     assert client.ready_model_mode == "original_sft"
 
 
+def test_client_requires_exact_model_revision_when_configured():
+    matching = VLMGuidanceClient(
+        "http://vlm",
+        session=FakeSession(),
+        expected_model_revision="revision",
+    )
+    assert matching.check_ready()["model_revision"] == "revision"
+
+    mismatching = VLMGuidanceClient(
+        "http://vlm",
+        session=FakeSession(),
+        expected_model_revision="old-registered-revision",
+    )
+    with pytest.raises(VLMGuidanceError, match="model revision mismatch"):
+        mismatching.check_ready()
+
+
+def test_client_rejects_policy_cropped_images_at_vlm_boundary():
+    client = VLMGuidanceClient("http://vlm", session=FakeSession())
+    cropped = np.zeros((224, 224, 3), dtype=np.uint8)
+
+    with pytest.raises(VLMGuidanceError, match="legacy VLM image contract"):
+        client.predict(
+            task="one_leg",
+            front_images=[cropped],
+            wrist_images=[cropped],
+            state_infos=[{"base": {}}],
+            step_idx=0,
+        )
+
+
+def test_policy_depth_contract_is_independent_from_vlm_contract():
+    assert (
+        resolve_policy_depth_contract(
+            observation_type="rgbd",
+            vision_model="resnet18_rgbd",
+            requested="legacy-signed",
+        )
+        == "legacy_signed"
+    )
+    assert (
+        resolve_policy_depth_contract(
+            observation_type="rgbd",
+            vision_model="resnet18_rgbd",
+            requested="positive-meters",
+        )
+        == "positive_meters"
+    )
+    assert (
+        resolve_policy_depth_contract(
+            observation_type="rgb",
+            vision_model="resnet18",
+            requested="positive-meters",
+        )
+        == "not_applicable"
+    )
+
+
 def test_original_sft_keeps_batched_request_after_readiness_check():
     session = FakeSession()
     client = VLMGuidanceClient("http://vlm", session=session)
@@ -287,6 +348,8 @@ def test_original_sft_retries_batch_422_as_singletons():
         "prediction_transport_retry_count": 0,
         "batch_422_retry_count": 1,
         "invalid_json_prefix_recovery_count": 0,
+        "clamped_point_count": 0,
+        "invalid_parse_error_counts": {},
     }
 
 

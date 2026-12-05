@@ -96,3 +96,44 @@ def parse_native_pose_prediction(text: str):
     """Parse all Ver2 control fields using the hy_furniture implementation."""
 
     return _hy_furniture_pose_api().parse_pose_prediction(text)
+
+
+def parse_native_pose_prediction_with_point_clamp(text: str):
+    """Clamp a finite out-of-frame point, then rerun the strict Ver2 parser."""
+
+    parser = _hy_furniture_pose_api().parse_pose_prediction
+    try:
+        return parser(text), False, None
+    except ValueError as original_error:
+        cleaned = text.strip()
+        try:
+            payload = json.loads(cleaned)
+        except (json.JSONDecodeError, TypeError):
+            start = cleaned.find("{")
+            if start < 0:
+                raise original_error
+            try:
+                payload, _ = json.JSONDecoder().raw_decode(cleaned[start:])
+            except json.JSONDecodeError:
+                raise original_error
+        if not isinstance(payload, dict):
+            raise original_error
+        point = payload.get("target_point_2d")
+        if not isinstance(point, list) or len(point) != 2:
+            raise original_error
+        try:
+            original_point = [float(point[0]), float(point[1])]
+        except (TypeError, ValueError):
+            raise original_error
+        if not all(math.isfinite(value) for value in original_point):
+            raise original_error
+        clamped_point = [
+            min(max(original_point[0], 0.0), 319.0),
+            min(max(original_point[1], 0.0), 239.0),
+        ]
+        if clamped_point == original_point:
+            raise original_error
+        payload = dict(payload)
+        payload["target_point_2d"] = clamped_point
+        prediction = parser(json.dumps(payload, separators=(",", ":")))
+        return prediction, True, original_point

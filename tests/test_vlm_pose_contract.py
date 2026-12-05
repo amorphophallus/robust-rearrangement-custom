@@ -52,6 +52,7 @@ class _PoseSession:
                 "rotation_6d": [1, 0, 0, 0, 1, 0],
                 "rotation_matrix": [[1, 0, 0], [0, 1, 0], [0, 0, 1]],
                 "generated_text": "pose-json",
+                "point_clamped": True,
             }
             for item in metadata["items"]
         ]
@@ -169,6 +170,7 @@ def test_pose_client_depth_geometry_and_bundle_do_not_use_oracle_pose():
     assert bundle["vlm_annotation"]["cache_age_steps"] == 3
     assert bundle["guidance_gripper_width"] == 0.05
     assert not np.array_equal(bundle["guidance_point"], [9.0, 9.0, 9.0])
+    assert client.transport_stats()["clamped_point_count"] == 1
 
 
 def test_invalid_depth_blanks_grasp_without_oracle_fallback():
@@ -226,6 +228,7 @@ def test_invalid_pose_generation_becomes_blank_without_oracle_fallback():
         session=_InvalidPoseSession(),
         expected_policy_version=POSE_POLICY_VERSION,
         expected_output_schema=POSE_OUTPUT_SCHEMA,
+        invalid_prediction_policy="blank",
     )
     image = np.zeros((240, 320, 3), dtype=np.uint8)
     predictions, _ = client.predict(
@@ -247,3 +250,6 @@ def test_invalid_pose_generation_becomes_blank_without_oracle_fallback():
     assert bundle["grasp_annotation_2d"]["color_image2"] is None
     assert bundle["vlm_annotation"]["model_output_valid"] is False
     assert "degenerate" in bundle["vlm_annotation"]["parse_error"]
+    assert client.transport_stats()["invalid_parse_error_counts"] == {
+        "target_rotation_6d second row is degenerate": 1
+    }

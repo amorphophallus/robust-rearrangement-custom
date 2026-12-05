@@ -53,6 +53,7 @@ from src.data_processing.utils import resize, resize_crop
 from tensordict import TensorDict
 
 from copy import deepcopy
+from dataclasses import replace
 
 import wandb
 import zarr
@@ -902,6 +903,7 @@ def _query_vlm_annotations(
     obs,
     oracle_bundles,
     step_idx: int,
+    previous_predictions: Optional[list[VLMPrediction]] = None,
 ) -> tuple[list[dict], list[VLMPrediction]]:
     if "color_image1" not in obs or "color_image2" not in obs:
         raise ValueError("VLM guidance requires both wrist and front RGB images")
@@ -925,6 +927,37 @@ def _query_vlm_annotations(
             predictions,
             [obs["depth_image2"][idx] for idx in range(env.num_envs)],
         )
+    if (
+        client.invalid_prediction_policy == "reuse-previous"
+        and previous_predictions is not None
+    ):
+        if len(previous_predictions) != len(predictions):
+            raise ValueError("VLM fallback prediction batch size mismatch")
+        reused_predictions = []
+        for current, previous in zip(predictions, previous_predictions):
+            previous_is_reusable = (
+                previous.point_px is not None
+                and previous.skill is not None
+                and (
+                    not current.pose_contract
+                    or (
+                        previous.rotation_matrix is not None
+                        and previous.guidance_pose is not None
+                    )
+                )
+            )
+            if not current.model_output_valid and previous_is_reusable:
+                current = replace(
+                    previous,
+                    request_id=current.request_id,
+                    model_output_valid=False,
+                    parse_error=current.parse_error,
+                    generated_text=current.generated_text,
+                    reused_previous_query=True,
+                    query_attempt_step=step_idx,
+                )
+            reused_predictions.append(current)
+        predictions = reused_predictions
     return policy_bundles_from_vlm(
         oracle_bundles, predictions, step_idx=step_idx
     ), predictions
@@ -979,6 +1012,12 @@ def _record_vlm_point_errors(
         record.update(
             {
                 "vlm_output_valid": prediction.model_output_valid,
+                "vlm_reused_previous_query": prediction.reused_previous_query,
+                "vlm_query_attempt_step": (
+                    prediction.query_attempt_step
+                    if prediction.query_attempt_step is not None
+                    else prediction.query_step
+                ),
                 "vlm_parse_error": prediction.parse_error,
                 "rotation_error_deg": rotation_error_deg,
                 "depth_valid": prediction.sampled_depth_m is not None,
@@ -1163,12 +1202,15 @@ def rollout(
         f"rgb={wrist_rgb_shape} "
         f"depth={wrist_depth_shape}"
     )
+    # The VLM training contract is the shared 320x240 camera representation.
+    # Preserve it before the actor applies its own 224px camera transform.
+    vlm_obs = deepcopy(obs) if use_vlm else None
     vlm_predictions: list[VLMPrediction] = []
     if use_vlm:
         initial_annotations, vlm_predictions = _query_vlm_annotations(
             client=vlm_client,
             env=env,
-            obs=obs,
+            obs=vlm_obs,
             oracle_bundles=oracle_initial_annotations,
             step_idx=0,
         )
@@ -1484,6 +1526,9 @@ def rollout(
         resize_crop_image(obs, "color_image2")
         resize_depth(obs, "depth_image1")
         resize_crop_depth(obs, "depth_image2")
+        # The VLM sees the shared 320x240 camera frame; the actor applies its
+        # 224px transform independently after annotation construction.
+        vlm_obs = deepcopy(obs) if use_vlm else None
         next_step_idx = step_idx + 1
         if use_vlm:
             assert query_interval is not None
@@ -1491,9 +1536,10 @@ def rollout(
                 current_annotations, vlm_predictions = _query_vlm_annotations(
                     client=vlm_client,
                     env=env,
-                    obs=obs,
+                    obs=vlm_obs,
                     oracle_bundles=current_oracle_annotations,
                     step_idx=next_step_idx,
+                    previous_predictions=vlm_predictions,
                 )
             else:
                 current_annotations = policy_bundles_from_vlm(

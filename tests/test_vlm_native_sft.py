@@ -5,6 +5,7 @@ from types import SimpleNamespace
 from services.vlm_guidance.native_sft import (
     configure_native_processor,
     parse_native_prediction,
+    parse_native_pose_prediction_with_point_clamp,
     pixels_to_qwen,
     try_parse_native_prediction,
 )
@@ -51,3 +52,31 @@ def test_tolerant_parser_retains_skill_when_point_is_null():
     assert skill == "insert"
     assert point is None
     assert error == "target_point_2d is not a two-value list"
+
+
+def test_pose_parser_clamps_only_finite_out_of_frame_coordinates(monkeypatch):
+    monkeypatch.setenv(
+        "VLM_HY_FURNITURE_ROOT", str(__import__("pathlib").Path("logs/vlm_grasp_ver2/hy_furniture").resolve())
+    )
+    prediction, clamped, original = parse_native_pose_prediction_with_point_clamp(
+        '{"skill":"pick","target_point_2d":[-12,260],'
+        '"target_rotation_6d":[1,0,0,0,1,0]}'
+    )
+    assert clamped is True
+    assert original == [-12.0, 260.0]
+    assert prediction.point_px == (0.0, 239.0)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        '{"skill":"pick","target_point_2d":null,"target_rotation_6d":[1,0,0,0,1,0]}',
+        '{"skill":"pick","target_point_2d":[10,20],"target_rotation_6d":[0,0,0,0,1,0]}',
+    ],
+)
+def test_pose_parser_does_not_clamp_non_coordinate_errors(monkeypatch, text):
+    monkeypatch.setenv(
+        "VLM_HY_FURNITURE_ROOT", str(__import__("pathlib").Path("logs/vlm_grasp_ver2/hy_furniture").resolve())
+    )
+    with pytest.raises(ValueError):
+        parse_native_pose_prediction_with_point_clamp(text)

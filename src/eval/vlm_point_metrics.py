@@ -303,6 +303,24 @@ def _finish_summary(stats: dict[str, Any]) -> dict[str, Any]:
                 stats.get("count_invalid_gt", count_total - count_valid)
             ),
             "count_invalid_vlm": int(stats.get("count_invalid_vlm", 0)),
+            "count_reused_previous_query": int(
+                stats.get("count_reused_previous_query", 0)
+            ),
+            "reused_previous_query_rate": (
+                int(stats.get("count_reused_previous_query", 0)) / count_total
+                if count_total
+                else None
+            ),
+            "count_vlm_query_attempts": int(stats.get("count_vlm_query_attempts", 0)),
+            "count_invalid_vlm_query_attempts": int(
+                stats.get("count_invalid_vlm_query_attempts", 0)
+            ),
+            "invalid_vlm_query_rate": (
+                int(stats.get("count_invalid_vlm_query_attempts", 0))
+                / int(stats.get("count_vlm_query_attempts", 0))
+                if int(stats.get("count_vlm_query_attempts", 0))
+                else None
+            ),
             "coverage": count_valid / count_total if count_total else None,
             "mean_dx_px": sum_dx / count_valid if count_valid else None,
             "mean_dy_px": sum_dy / count_valid if count_valid else None,
@@ -408,6 +426,17 @@ def _summarize(records: Iterable[dict[str, Any]]) -> dict[str, Any]:
         "count_total": count_total,
         "count_invalid_vlm": sum(
             row.get("vlm_output_valid") is False for row in rows
+        ),
+        "count_reused_previous_query": sum(
+            row.get("vlm_reused_previous_query") is True for row in rows
+        ),
+        "count_vlm_query_attempts": sum(
+            row.get("vlm_query_attempt_step") == row.get("step_idx") for row in rows
+        ),
+        "count_invalid_vlm_query_attempts": sum(
+            row.get("vlm_query_attempt_step") == row.get("step_idx")
+            and row.get("vlm_output_valid") is False
+            for row in rows
         ),
         "count_invalid_gt": sum(
             row.get("vlm_output_valid") is not False and not row.get("valid")
@@ -1060,6 +1089,18 @@ def merge_vlm_point_error_summaries(summaries: Sequence[dict[str, Any]]) -> dict
             "count_total": count_total,
             "count_invalid_vlm": sum(
                 int(stats.get("count_invalid_vlm", 0)) for stats in stats_list
+            ),
+            "count_reused_previous_query": sum(
+                int(stats.get("count_reused_previous_query", 0))
+                for stats in stats_list
+            ),
+            "count_vlm_query_attempts": sum(
+                int(stats.get("count_vlm_query_attempts", 0))
+                for stats in stats_list
+            ),
+            "count_invalid_vlm_query_attempts": sum(
+                int(stats.get("count_invalid_vlm_query_attempts", 0))
+                for stats in stats_list
             ),
             "count_invalid_gt": sum(
                 int(stats.get("count_invalid_gt", 0)) for stats in stats_list

@@ -32,6 +32,7 @@ from services.vlm_guidance.native_sft import (
     configure_native_processor,
     parse_native_prediction,
     parse_native_pose_prediction,
+    parse_native_pose_prediction_with_point_clamp,
     pixels_to_qwen,
     try_parse_native_prediction,
 )
@@ -314,10 +315,27 @@ class FurnitureInferenceEngine:
             for sample, generated_text in zip(samples, generated_texts):
                 if self.output_schema == POSE_OUTPUT_SCHEMA:
                     try:
-                        pose_prediction = parse_native_pose_prediction(generated_text)
+                        (
+                            pose_prediction,
+                            point_clamped,
+                            original_point_px,
+                        ) = parse_native_pose_prediction_with_point_clamp(generated_text)
                     except ValueError as error:
                         # A generation is an untrusted per-environment model
                         # result, not a request-contract error. Keep the strict
+                        # The optional trace is intentionally bounded and is
+                        # enabled only for protocol diagnosis. It records the
+                        # raw model answer that the strict parser rejected;
+                        # it never changes validity or supplies a fallback.
+                        if os.getenv("VLM_TRACE_POSE_PARSE_ERRORS") == "1":
+                            LOGGER.warning(
+                                "VLM pose parse rejection request_id=%s task=%s "
+                                "error=%s generated_text=%r",
+                                sample["request_id"],
+                                sample["task"],
+                                error,
+                                generated_text,
+                            )
                         # Ver2 parser, but isolate an invalid row so the other
                         # environments in the batch remain usable. The rollout
                         # turns this row into blank guidance for the full cache
@@ -335,6 +353,8 @@ class FurnitureInferenceEngine:
                                 "rotation_matrix": None,
                                 "generated_text": generated_text,
                                 "parse_error": str(error),
+                                "point_clamped": False,
+                                "original_point_px": None,
                             }
                         )
                         continue
@@ -354,6 +374,8 @@ class FurnitureInferenceEngine:
                             ],
                             "generated_text": generated_text,
                             "parse_error": None,
+                            "point_clamped": point_clamped,
+                            "original_point_px": original_point_px,
                         }
                     )
                     continue

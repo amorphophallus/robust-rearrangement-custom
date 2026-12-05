@@ -32,6 +32,13 @@ VALID_SKILLS = {"push", "pick", "place", "insert", "screw"}
 EXPECTED_POLICY_VERSION = 3
 POSE_POLICY_VERSION = 4
 POSE_OUTPUT_SCHEMA = "skill_point_rotation6d"
+VLM_INPUT_IMAGE_HEIGHT = 240
+VLM_INPUT_IMAGE_WIDTH = 320
+VLM_INPUT_IMAGE_SHAPE = (
+    VLM_INPUT_IMAGE_HEIGHT,
+    VLM_INPUT_IMAGE_WIDTH,
+    3,
+)
 LOGGER = logging.getLogger(__name__)
 
 
@@ -57,6 +64,45 @@ class VLMGuidanceError(RuntimeError):
         self.response_payload = response_payload
 
 
+def resolve_policy_depth_contract(
+    *,
+    observation_type: str,
+    vision_model: str,
+    requested: str,
+) -> str:
+    """Resolve actor depth independently of the VLM geometry convention.
+
+    ``auto`` preserves the evaluator behavior introduced for canonical
+    positive-meters datasets. Legacy checkpoints must opt into
+    ``legacy-signed`` explicitly. Pose materialization already uses the
+    absolute sensor distance, so the VLM stays compatible with either actor
+    depth convention.
+    """
+
+    is_rgbd = (
+        str(observation_type).lower() == "rgbd"
+        or str(vision_model).lower() == "resnet18_rgbd"
+    )
+    if not is_rgbd:
+        return "not_applicable"
+    if requested == "auto":
+        return "positive_meters"
+    if requested == "legacy-signed":
+        return "legacy_signed"
+    if requested == "positive-meters":
+        return "positive_meters"
+    raise ValueError(f"unsupported policy depth contract: {requested!r}")
+
+
+def _validate_vlm_image_contract(value: Any, *, field: str) -> None:
+    shape = tuple(int(dim) for dim in getattr(value, "shape", ()))
+    if shape != VLM_INPUT_IMAGE_SHAPE:
+        raise VLMGuidanceError(
+            f"{field} must use the legacy VLM image contract "
+            f"HxWxC={VLM_INPUT_IMAGE_SHAPE}, got {shape}"
+        )
+
+
 @dataclass(frozen=True)
 class VLMPrediction:
     request_id: str
@@ -79,6 +125,8 @@ class VLMPrediction:
     sampled_depth_m: float | None = None
     depth_valid_count: int = 0
     grasp_projection_valid: bool | None = None
+    reused_previous_query: bool = False
+    query_attempt_step: int | None = None
 
 
 def _parse_recoverable_generated_prefix(text: str) -> tuple[str, list[float]] | None:
@@ -174,6 +222,8 @@ class VLMGuidanceClient:
         expected_policy_version: int = EXPECTED_POLICY_VERSION,
         expected_output_schema: str | None = None,
         allow_out_of_frame_points: bool | None = None,
+        expected_model_revision: str | None = None,
+        invalid_prediction_policy: str = "error",
     ) -> None:
         self.base_url = base_url.rstrip("/")
         self.timeout_seconds = float(timeout_seconds)
@@ -187,6 +237,12 @@ class VLMGuidanceClient:
             else bool(allow_out_of_frame_points)
         )
         self.allow_invalid_predictions = _env_flag("VLM_ALLOW_INVALID_PREDICTIONS")
+        self.expected_model_revision = expected_model_revision
+        if invalid_prediction_policy not in {"error", "blank", "reuse-previous"}:
+            raise ValueError(
+                "invalid_prediction_policy must be error, blank, or reuse-previous"
+            )
+        self.invalid_prediction_policy = invalid_prediction_policy
         self.ready_model_revision: str | None = None
         self.ready_model_mode: str | None = None
         self.prediction_http_request_count = 0
@@ -195,6 +251,8 @@ class VLMGuidanceClient:
         self.prediction_transport_retry_count = 0
         self.batch_422_retry_count = 0
         self.invalid_json_prefix_recovery_count = 0
+        self.clamped_point_count = 0
+        self.invalid_parse_error_counts: dict[str, int] = {}
 
     @property
     def headers(self) -> dict[str, str]:
@@ -228,6 +286,15 @@ class VLMGuidanceClient:
                 "VLM output schema mismatch: "
                 f"expected {self.expected_output_schema!r}, "
                 f"got {payload.get('output_schema')!r}"
+            )
+        if (
+            self.expected_model_revision is not None
+            and payload.get("model_revision") != self.expected_model_revision
+        ):
+            raise VLMGuidanceError(
+                "VLM model revision mismatch: "
+                f"expected {self.expected_model_revision!r}, "
+                f"got {payload.get('model_revision')!r}"
             )
         self.ready_model_revision = str(payload.get("model_revision", "unknown"))
         self.ready_model_mode = str(payload.get("model_mode", "unknown"))
@@ -375,6 +442,7 @@ class VLMGuidanceClient:
             "model_revision": self.ready_model_revision or "unknown",
             "policy_version": self.expected_policy_version,
             "model_mode": "original_sft",
+            "output_schema": "skill_point",
             "predictions": [
                 {
                     "request_id": item["request_id"],
@@ -402,6 +470,10 @@ class VLMGuidanceClient:
         batch_size = len(front_images)
         if not (batch_size == len(wrist_images) == len(state_infos)):
             raise VLMGuidanceError("VLM batch fields have different lengths")
+        for env_idx, image in enumerate(front_images):
+            _validate_vlm_image_contract(image, field=f"front_images[{env_idx}]")
+        for env_idx, image in enumerate(wrist_images):
+            _validate_vlm_image_contract(image, field=f"wrist_images[{env_idx}]")
         items = []
         for env_idx in range(batch_size):
             request_id = f"env{env_idx}-step{step_idx}"
@@ -454,9 +526,19 @@ class VLMGuidanceClient:
                             raise
                     payloads.append(singleton_payload)
                 first_payload = payloads[0]
+                fallback_output_schema = (
+                    self.expected_output_schema
+                    or (
+                        POSE_OUTPUT_SCHEMA
+                        if self.expected_policy_version == POSE_POLICY_VERSION
+                        else "skill_point"
+                    )
+                )
                 payload = {
                     "model_revision": first_payload.get("model_revision"),
                     "policy_version": first_payload.get("policy_version"),
+                    "output_schema": first_payload.get("output_schema")
+                    or fallback_output_schema,
                     "predictions": [],
                     "timing_ms": {},
                 }
@@ -466,6 +548,11 @@ class VLMGuidanceClient:
                         != payload["model_revision"]
                         or singleton_payload.get("policy_version")
                         != payload["policy_version"]
+                        or (
+                            singleton_payload.get("output_schema")
+                            or fallback_output_schema
+                        )
+                        != payload["output_schema"]
                     ):
                         raise VLMGuidanceError(
                             "VLM model contract changed across singleton requests"
@@ -512,6 +599,8 @@ class VLMGuidanceClient:
         predictions = []
         for item in items:
             row = by_id[item["request_id"]]
+            if row.get("point_clamped") is True:
+                self.clamped_point_count += 1
             if row.get("valid") is False:
                 if self.expected_policy_version != POSE_POLICY_VERSION:
                     raise VLMGuidanceError(
@@ -520,6 +609,13 @@ class VLMGuidanceClient:
                 parse_error = row.get("parse_error")
                 if not isinstance(parse_error, str) or not parse_error:
                     raise VLMGuidanceError("invalid VLM row is missing parse_error")
+                self.invalid_parse_error_counts[parse_error] = (
+                    self.invalid_parse_error_counts.get(parse_error, 0) + 1
+                )
+                if self.invalid_prediction_policy == "error":
+                    raise VLMGuidanceError(
+                        f"VLM returned invalid prediction: {parse_error}"
+                    )
                 predictions.append(
                     VLMPrediction(
                         request_id=item["request_id"],
@@ -543,7 +639,10 @@ class VLMGuidanceClient:
                 continue
             skill = str(row.get("skill"))
             if skill not in VALID_SKILLS:
-                if not self.allow_invalid_predictions:
+                if (
+                    self.invalid_prediction_policy == "error"
+                    and not self.allow_invalid_predictions
+                ):
                     raise VLMGuidanceError(f"VLM returned invalid skill: {skill!r}")
                 parse_error = row.get("parse_error")
                 if not isinstance(parse_error, str) or not parse_error:
@@ -652,7 +751,7 @@ class VLMGuidanceClient:
         }
         return predictions, timing
 
-    def transport_stats(self) -> dict[str, int | str | None]:
+    def transport_stats(self) -> dict[str, Any]:
         return {
             "model_mode": self.ready_model_mode,
             "prediction_http_request_count": self.prediction_http_request_count,
@@ -661,6 +760,8 @@ class VLMGuidanceClient:
             "prediction_transport_retry_count": self.prediction_transport_retry_count,
             "batch_422_retry_count": self.batch_422_retry_count,
             "invalid_json_prefix_recovery_count": self.invalid_json_prefix_recovery_count,
+            "clamped_point_count": self.clamped_point_count,
+            "invalid_parse_error_counts": dict(self.invalid_parse_error_counts),
         }
 
 
@@ -737,7 +838,7 @@ def materialize_pose_predictions(
     for calibration_bundle, prediction, depth_image in zip(
         oracle_bundles, predictions, front_depth_images
     ):
-        if not prediction.model_output_valid:
+        if not prediction.model_output_valid and not prediction.reused_previous_query:
             output.append(
                 replace(
                     prediction,
@@ -888,6 +989,12 @@ def policy_bundles_from_vlm(
             "fixed_grasp_height_m": 0.02,
             "generated_text": prediction.generated_text,
             "recovered_from_invalid_json": prediction.recovered_from_invalid_json,
+            "reused_previous_query": prediction.reused_previous_query,
+            "query_attempt_step": (
+                prediction.query_attempt_step
+                if prediction.query_attempt_step is not None
+                else prediction.query_step
+            ),
             "query_step": prediction.query_step,
             "cache_age_steps": step_idx - prediction.query_step,
         }

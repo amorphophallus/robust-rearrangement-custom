@@ -53,7 +53,7 @@ from src.eval.annotation_noise import (
     make_annotation_noise_config,
     merge_annotation_noise_summaries,
 )
-from src.eval.vlm_guidance import VLMGuidanceClient
+from src.eval.vlm_guidance import VLMGuidanceClient, resolve_policy_depth_contract
 from src.eval.vlm_point_metrics import merge_vlm_point_error_summaries
 from src.eval.progress_schema import (
     get_task_progress_labels,
@@ -800,6 +800,16 @@ if __name__ == "__main__":
             "checkpoint preserves the transform saved in the training config."
         ),
     )
+    parser.add_argument(
+        "--policy-depth-contract",
+        choices=("auto", "legacy-signed", "positive-meters"),
+        default="auto",
+        help=(
+            "Actor-facing RGB-D convention. Use legacy-signed for historical "
+            "main checkpoints and positive-meters for the new main-3-seed "
+            "protocol. This does not change the legacy VLM image/point contract."
+        ),
+    )
 
     parser.add_argument(
         "--observation-space", choices=["image", "state"], default="state"
@@ -887,6 +897,24 @@ if __name__ == "__main__":
         choices=["skill_point", "skill_point_rotation6d"],
         default=os.environ.get("VLM_OUTPUT_SCHEMA"),
         help="Expected response schema advertised by the VLM service.",
+    )
+    parser.add_argument(
+        "--vlm-expected-model-revision",
+        default=os.environ.get("VLM_EXPECTED_MODEL_REVISION"),
+        help=(
+            "Exact VLM model revision required from /ready. Evaluation fails "
+            "before rollout when the service exposes a different checkpoint."
+        ),
+    )
+    parser.add_argument(
+        "--vlm-invalid-prediction-policy",
+        choices=("error", "blank", "reuse-previous"),
+        default="error",
+        help=(
+            "Invalid VLM output handling. error reproduces the registered "
+            "1-seed fail-fast contract; reuse-previous keeps the last valid "
+            "query within the same rollout and records raw invalid frequency."
+        ),
     )
     parser.add_argument(
         "--vlm-query-interval",
@@ -1233,6 +1261,8 @@ if __name__ == "__main__":
             timeout_seconds=args.vlm_timeout_seconds,
             expected_policy_version=args.vlm_policy_version,
             expected_output_schema=args.vlm_output_schema,
+            expected_model_revision=args.vlm_expected_model_revision,
+            invalid_prediction_policy=args.vlm_invalid_prediction_policy,
         )
         readiness = vlm_client.check_ready()
         print(
@@ -1394,9 +1424,16 @@ if __name__ == "__main__":
                     if isinstance(cfg.get("vision_encoder", {}), (dict, DictConfig))
                     else ""
                 )
+                resolved_policy_depth_contract = resolve_policy_depth_contract(
+                    observation_type=cfg_observation_type,
+                    vision_model=cfg_vision_model,
+                    requested=args.policy_depth_contract,
+                )
+                policy_requires_depth = (
+                    resolved_policy_depth_contract != "not_applicable"
+                )
                 depth_positive_meters = (
-                    cfg_observation_type.lower() == "rgbd"
-                    or cfg_vision_model.lower() == "resnet18_rgbd"
+                    resolved_policy_depth_contract == "positive_meters"
                 )
                 print(
                     "Skill input requirement: "
@@ -1413,6 +1450,11 @@ if __name__ == "__main__":
                     f"grasp_part={uses_grasp_part}"
                 )
                 _print_eval_annotation_resolution(resolved_eval_annotations)
+                print(
+                    "Policy depth contract: "
+                    f"requested={args.policy_depth_contract} "
+                    f"resolved={resolved_policy_depth_contract}"
+                )
                 if args.action_horizon is not None:
                     cfg.actor.action_horizon = args.action_horizon
                     print(f"Overriding action_horizon to {args.action_horizon}")
@@ -1600,7 +1642,7 @@ if __name__ == "__main__":
                             args.save_pc_for_dp3
                             or args.save_depth_image
                             or actor_name == "dp3"
-                            or depth_positive_meters
+                            or policy_requires_depth
                         ):
                             from src.gym import FULL_OBS
 
@@ -1843,12 +1885,10 @@ if __name__ == "__main__":
                         "wrist_image_transform": resolved_wrist_image_transform,
                         "wrist_image_input_size": [240, 320],
                         "wrist_image_policy_size": resolved_wrist_policy_size,
+                        "policy_depth_contract_requested": args.policy_depth_contract,
+                        "policy_requires_depth": policy_requires_depth,
                         "eval_depth_positive_meters": depth_positive_meters,
-                        "eval_depth_contract": (
-                            "positive_meters"
-                            if depth_positive_meters
-                            else "not_applicable"
-                        ),
+                        "eval_depth_contract": resolved_policy_depth_contract,
                         "action_type": args.action_type,
                         "annotation_source": args.annotation_source,
                         "eval_command": sys.argv,
@@ -1869,6 +1909,10 @@ if __name__ == "__main__":
                         "annotation_noise_stats": rollout_stats.annotation_noise_stats,
                         "vlm_point_error": rollout_stats.vlm_point_error,
                         "vlm_model_revision": rollout_stats.vlm_model_revision,
+                        "vlm_expected_model_revision": args.vlm_expected_model_revision,
+                        "vlm_invalid_prediction_policy": args.vlm_invalid_prediction_policy,
+                        "vlm_input_image_size": [240, 320],
+                        "vlm_point_coordinate_frame": "front_original_320x240",
                         "vlm_transport": (
                             vlm_client.transport_stats() if vlm_client is not None else None
                         ),
@@ -2081,12 +2125,10 @@ if __name__ == "__main__":
                         "wrist_image_transform": resolved_wrist_image_transform,
                         "wrist_image_input_size": [240, 320],
                         "wrist_image_policy_size": resolved_wrist_policy_size,
+                        "policy_depth_contract_requested": args.policy_depth_contract,
+                        "policy_requires_depth": policy_requires_depth,
                         "eval_depth_positive_meters": depth_positive_meters,
-                        "eval_depth_contract": (
-                            "positive_meters"
-                            if depth_positive_meters
-                            else "not_applicable"
-                        ),
+                        "eval_depth_contract": resolved_policy_depth_contract,
                         "action_type": args.action_type,
                         "annotation_source": args.annotation_source,
                         "eval_command": sys.argv,
@@ -2106,6 +2148,10 @@ if __name__ == "__main__":
                         "annotation_noise_stats": summary_annotation_noise_stats,
                         "vlm_point_error": summary_vlm_point_error,
                         "vlm_model_revision": summary_vlm_model_revision,
+                        "vlm_expected_model_revision": args.vlm_expected_model_revision,
+                        "vlm_invalid_prediction_policy": args.vlm_invalid_prediction_policy,
+                        "vlm_input_image_size": [240, 320],
+                        "vlm_point_coordinate_frame": "front_original_320x240",
                         "vlm_transport": (
                             vlm_client.transport_stats() if vlm_client is not None else None
                         ),
