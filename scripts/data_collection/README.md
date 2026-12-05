@@ -53,6 +53,32 @@ python scripts/data_collection/process_furniturebench_pickles_to_lmdb.py \
 
 Pass `--dry-run` to either command to inspect the exact underlying command.
 
+## Reconstructing published joint-training image variants
+
+The published clean `rgbd-skill` LMDBs have no 2-D annotation geometry or
+camera calibration in their LMDB payload.  Consequently, do not attempt to
+redraw markers from LMDB metadata.  Instead, use the release's audited sparse
+annotation sidecar to reproduce the exact front-camera pixel deltas while
+leaving wrist RGB, both depth images, and all low-dimensional payloads
+byte-identical:
+
+```bash
+python scripts/data_collection/reconstruct_joint_lmdb_variants.py \
+  --base-lmdb /local-ssd/joint/rgbd-skill/furniturebench.lmdb \
+  --sidecar-dir /local-ssd/joint/derivation/sparse_annotation_sidecar_v1 \
+  --source furniturebench \
+  --variants rgbd-gp-skill \
+  --output-root /local-ssd/joint/derived-furniturebench
+```
+
+Run once for each source (`furniturebench`, `maniskill`, `automate`) and each
+needed physical variant; omit `--variants` only when disk capacity permits all
+four. The
+tool verifies the base `data.mdb` and sidecar hashes before writing, applies
+only the recorded front RGB deltas, writes annotated LMDBs atomically, and
+records output hashes in `reconstruction_receipt.json`.  It fails closed on
+any mismatch; the sidecar must be from the same published joint release.
+
 ## ManiSkill front-camera tuning
 
 `debug_maniskill_camera.py` replays one deterministic successful PPO recording
