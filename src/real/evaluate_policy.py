@@ -397,6 +397,65 @@ def _load_actor(checkpoint_path: Path, config_path: Optional[Path], device: str)
     return actor, cfg
 
 
+def _uses_online_guidance_point(cfg) -> bool:
+    """True when the front guidance point is drawn after the policy transform."""
+    from src.behavior.base import (
+        model_uses_online_grasp_axes,
+        model_uses_online_guidance_point,
+    )
+
+    return model_uses_online_guidance_point(cfg) and not model_uses_online_grasp_axes(
+        cfg
+    )
+
+
+def _pre_transform_annotation_mode(cfg) -> str:
+    """Mode burned into raw front pixels before the policy sees them."""
+    if _uses_online_guidance_point(cfg):
+        return "none"
+    return _annotation_mode(cfg)
+
+
+def _attach_online_guidance_point(observation, camera_info) -> None:
+    """Attach the front guidance pixel and skill id consumed by online GP."""
+    import numpy as np
+    from src.common.guidance import camera_info_for_image
+    from src.common.image_annotations import resize_guidance_point_for_image
+    from src.common.skills import SKILL_ORDER
+    from src.data_processing.offline_image_annotations import (
+        guidance_point_2d_for_observation,
+    )
+
+    point = guidance_point_2d_for_observation(
+        observation, camera_info, camera="color_image2"
+    )
+    if point is not None:
+        cam = camera_info_for_image(camera_info, "color_image2")
+        front_image = observation.get("color_image2")
+        if (
+            isinstance(cam, Mapping)
+            and cam.get("image_size") is not None
+            and front_image is not None
+        ):
+            point = resize_guidance_point_for_image(
+                point,
+                image_key="color_image2",
+                source_image_size=cam["image_size"],
+                image_shape=np.asarray(front_image).shape,
+            )
+    skill = observation.get("skill")
+    if isinstance(skill, bytes):
+        skill = skill.decode("utf-8")
+    observation["online_guidance_point_2d"] = (
+        np.full(2, np.nan, dtype=np.float32)
+        if point is None
+        else np.asarray(point, dtype=np.float32).reshape(2)
+    )
+    observation["online_guidance_skill_id"] = (
+        SKILL_ORDER.index(skill) if skill in SKILL_ORDER else -1
+    )
+
+
 def _annotation_mode(cfg) -> str:
     from src.behavior.base import (
         model_uses_grasp,
@@ -638,10 +697,35 @@ def _policy_observation(
             np.asarray(observation["depth_image2"], dtype=np.float32), device=device
         ).unsqueeze(0),
     }
-    if actor.skill_dim:
+    if getattr(actor, "gripper_action_vector", False):
+        from src.common.skills import (
+            SKILL_ORDER,
+            skill_onehot_to_gripper_action_vector,
+        )
+
+        onehot = skill_to_onehot_tensor(
+            observation.get("skill"), len(SKILL_ORDER), device=device
+        )
+        policy["gripper_action_vector"] = skill_onehot_to_gripper_action_vector(
+            onehot
+        ).unsqueeze(0)
+    elif actor.skill_dim:
         policy["skill"] = skill_to_onehot_tensor(
             observation.get("skill"), actor.skill_dim, device=device
         ).unsqueeze(0)
+    if getattr(actor, "online_guidance_point_annotation", False) and not getattr(
+        actor, "online_grasp_axes", False
+    ):
+        # Same keys as src.eval.rollout._attach_online_gp_to_obs.
+        policy["guidance_point_2d"] = torch.as_tensor(
+            np.asarray(observation["online_guidance_point_2d"], dtype=np.float32),
+            device=device,
+        ).unsqueeze(0)
+        policy["guidance_skill_id"] = torch.as_tensor(
+            [int(observation["online_guidance_skill_id"])],
+            device=device,
+            dtype=torch.long,
+        )
     return policy
 
 
@@ -806,6 +890,7 @@ def _initialize_policy_runtime(args):
             "checkpoint": str(args.checkpoint.expanduser().resolve()),
             "task": args.task,
             "annotation_mode": _annotation_mode(cfg),
+            "online_guidance_point": _uses_online_guidance_point(cfg),
             "input_dashboard_enabled": args.show_input_dashboard,
             "input_video_mode": "record_each_rollout_then_save_with_s",
             "frequency": args.frequency,
@@ -926,6 +1011,8 @@ def main(argv=None) -> int:
     validated_actions = {}
     failed_channels = {}
     annotation_mode = _annotation_mode(cfg)
+    online_guidance_point = _uses_online_guidance_point(cfg)
+    pre_transform_annotation_mode = _pre_transform_annotation_mode(cfg)
     dashboard = EvalInputDashboard(
         enabled=args.show_input_dashboard,
         checkpoint=args.checkpoint.expanduser().resolve(),
@@ -993,7 +1080,11 @@ def main(argv=None) -> int:
             ),
         )
         kinematics = PandaKinematics()
-        if model_requires_skill_input(cfg) or annotation_mode != "none":
+        if (
+            model_requires_skill_input(cfg)
+            or annotation_mode != "none"
+            or online_guidance_point
+        ):
             annotation_session = RealSkillAnnotationSession(
                 args.task, camera_info, mode="online"
             )
@@ -1833,10 +1924,12 @@ def main(argv=None) -> int:
                     )
                     if annotation_session is not None:
                         annotation_session.annotate_observation(observation)
-                    if annotation_mode != "none":
+                    if online_guidance_point:
+                        _attach_online_guidance_point(observation, camera_info)
+                    if pre_transform_annotation_mode != "none":
                         observation = annotate_observation_image(
                             observation,
-                            annotation_mode,
+                            pre_transform_annotation_mode,
                             trajectory_camera_info=camera_info,
                         )
                     warmstart_indices, warmstart_actions = _queue_warmstart(

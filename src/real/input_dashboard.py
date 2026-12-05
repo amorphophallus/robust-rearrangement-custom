@@ -790,6 +790,7 @@ class EvalInputDashboard:
         self.camera_info: Optional[Mapping[str, Any]] = None
         self._policy_inputs: dict[str, Any] = {}
         self._hooks = []
+        self._observed_actor = None
         if self.capture_policy_inputs:
             if actor is None:
                 raise ValueError("policy input capture requires actor")
@@ -797,10 +798,21 @@ class EvalInputDashboard:
                 actor.camera1_transform.register_forward_hook(
                     self._capture_policy_input("wrist")
                 ),
-                actor.camera2_transform.register_forward_hook(
-                    self._capture_policy_input("front")
-                ),
             ]
+            if getattr(actor, "online_guidance_point_annotation", False) and not getattr(
+                actor, "online_grasp_axes", False
+            ):
+                # Online GP bypasses camera2_transform.forward, so observe the
+                # final rendered front tensor from the actor instead.
+                capture_front = self._capture_policy_input("front")
+                actor.front_input_observer = lambda out: capture_front(None, None, out)
+                self._observed_actor = actor
+            else:
+                self._hooks.append(
+                    actor.camera2_transform.register_forward_hook(
+                        self._capture_policy_input("front")
+                    )
+                )
 
     def policy_inputs_snapshot(self) -> dict[str, Any]:
         """Copy the most recent exact transform outputs after inference."""
@@ -823,6 +835,9 @@ class EvalInputDashboard:
         for hook in self._hooks:
             hook.remove()
         self._hooks.clear()
+        if self._observed_actor is not None:
+            self._observed_actor.front_input_observer = None
+            self._observed_actor = None
 
     def set_camera_info(self, camera_info: Mapping[str, Any]) -> None:
         self.camera_info = camera_info

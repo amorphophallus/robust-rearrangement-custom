@@ -657,6 +657,28 @@ def _apply_policy_visual_annotations(
         )
 
 
+def _attach_online_gp_to_obs(obs, annotation_bundles):
+    """Send front-camera pixels and labels separately to the actor."""
+    image = obs["color_image2"]
+    points = np.full((len(annotation_bundles), 2), np.nan, dtype=np.float32)
+    skill_ids = []
+    for i, bundle in enumerate(annotation_bundles):
+        camera = bundle.get("camera_info", {}).get("color_image2")
+        point = bundle.get("guidance_point_2d", {}).get("color_image2")
+        if point is not None:
+            if camera is None or camera.get("image_size") is None:
+                raise ValueError("Online GP requires the calibrated front image size")
+            resized = _resize_guidance_point_for_image(
+                point, bundle, "color_image2", image.shape[1:]
+            )
+            if resized is not None:
+                points[i] = resized
+        skill = bundle.get("skill")
+        skill_ids.append(SKILL_ORDER.index(skill) if skill in SKILL_ORDER else -1)
+    obs["guidance_point_2d"] = torch.as_tensor(points, device=image.device)
+    obs["guidance_skill_id"] = torch.as_tensor(skill_ids, device=image.device)
+
+
 def _saved_pickle_image_annotation_mode(
     *,
     guidance_point_on_image: bool,
@@ -1169,11 +1191,17 @@ def rollout(
         initial_grasp_annotations_2d = [
             bundle.get("grasp_annotation_2d", {}) for bundle in initial_annotations
         ]
+    online_gp = getattr(actor, "online_guidance_point_annotation", False) and not getattr(
+        actor, "online_grasp_axes", False
+    )
+    if online_gp:
+        _attach_online_gp_to_obs(obs, initial_annotations)
+        print("Policy front guidance point: online post-transform renderer")
     _apply_policy_visual_annotations(
         obs,
         initial_annotations,
         annotate_wrist_camera=annotate_wrist_camera,
-        annotate_guidance_point=annotate_guidance_point,
+        annotate_guidance_point=annotate_guidance_point and not online_gp,
         annotate_grasp=annotate_grasp,
         grasp_part_annotate=model_grasp_part_annotate or grasp_part_annotate,
         guidance_point_colored=model_guidance_point_colored,
@@ -1494,11 +1522,13 @@ def rollout(
         current_annotation_noises = [
             bundle.get("annotation_noise", {}) for bundle in current_annotations
         ]
+        if online_gp:
+            _attach_online_gp_to_obs(obs, current_annotations)
         _apply_policy_visual_annotations(
             obs,
             current_annotations,
             annotate_wrist_camera=annotate_wrist_camera,
-            annotate_guidance_point=annotate_guidance_point,
+            annotate_guidance_point=annotate_guidance_point and not online_gp,
             annotate_grasp=annotate_grasp,
             grasp_part_annotate=model_grasp_part_annotate or grasp_part_annotate,
             guidance_point_colored=model_guidance_point_colored,

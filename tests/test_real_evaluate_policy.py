@@ -299,5 +299,123 @@ class RealEvaluatePolicySchedulingTest(unittest.TestCase):
             worker.stop()
 
 
+
+class RealEvaluatePolicyOnlineAnnotationTest(unittest.TestCase):
+    def test_online_gp_skips_pre_transform_and_matches_training_renderer(self):
+        from types import SimpleNamespace
+        from omegaconf import OmegaConf
+        from src.behavior.base import Actor
+        from src.common.vision import FrontCameraTransform
+        from src.real.evaluate_policy import (
+            _annotation_mode,
+            _attach_online_guidance_point,
+            _policy_observation,
+            _pre_transform_annotation_mode,
+            _uses_online_guidance_point,
+        )
+        from src.real.input_dashboard import EvalInputDashboard
+
+        cfg = OmegaConf.create(
+            {
+                "data": {
+                    "annotate_guidance_point": True,
+                    "annotate_guidance_point_colored": True,
+                    "online_guidance_point_annotation": True,
+                }
+            }
+        )
+        self.assertTrue(_uses_online_guidance_point(cfg))
+        self.assertEqual(_annotation_mode(cfg), "guidance-point-colored")
+        self.assertEqual(_pre_transform_annotation_mode(cfg), "none")
+
+        observation = {
+            "robot_state": {
+                "ee_pos": np.zeros(3, dtype=np.float32),
+                "ee_quat": np.array([0.0, 0.0, 0.0, 1.0], dtype=np.float32),
+                "ee_pos_vel": np.zeros(3, dtype=np.float32),
+                "ee_ori_vel": np.zeros(3, dtype=np.float32),
+                "gripper_width": 0.04,
+            },
+            "color_image1": np.zeros((240, 320, 3), dtype=np.uint8),
+            "color_image2": np.zeros((240, 320, 3), dtype=np.uint8),
+            "depth_image1": np.ones((240, 320), dtype=np.float32),
+            "depth_image2": np.full((240, 320), 1.2, dtype=np.float32),
+            "skill": "pick",
+            "guidance_point_2d": {"color_image2": np.array([160.0, 120.0], dtype=np.float32)},
+        }
+        _attach_online_guidance_point(
+            observation, {"color_image2": {"image_size": [320, 240]}}
+        )
+
+        transform = FrontCameraTransform(mode="eval")
+        transform.eval()
+        wrist_transform = FrontCameraTransform(mode="eval")
+        wrist_transform.eval()
+        actor = SimpleNamespace(
+            skill_dim=None,
+            gripper_action_vector=False,
+            online_guidance_point_annotation=True,
+            online_grasp_axes=False,
+            annotate_guidance_point_colored=True,
+            camera1_transform=wrist_transform,
+            camera2_transform=transform,
+            front_input_observer=None,
+        )
+        actor._transform_front_training_image = (
+            Actor._transform_front_training_image.__get__(actor)
+        )
+        dashboard = EvalInputDashboard(
+            enabled=False, actor=actor, capture_policy_inputs=True
+        )
+        try:
+            policy_obs = _policy_observation(
+                observation, actor=actor, device="cpu", binary_gripper=False
+            )
+            self.assertEqual(tuple(policy_obs["guidance_point_2d"].shape), (1, 2))
+            self.assertEqual(policy_obs["guidance_skill_id"].tolist(), [0])
+
+            image2 = torch.zeros(1, 4, 240, 320)
+            image2[:, 3] = 1.2
+            rendered = Actor._transform_front_inference_image(actor, image2, [policy_obs])
+            snap = dashboard.policy_inputs_snapshot()
+            self.assertIn("front", snap)
+            torch.testing.assert_close(snap["front"], rendered)
+            self.assertGreater(int(torch.count_nonzero(rendered[:, :3])), 0)
+        finally:
+            dashboard.close()
+        self.assertIsNone(actor.front_input_observer)
+
+    def test_policy_observation_populates_gripper_action_vector(self):
+        from types import SimpleNamespace
+        from src.real.evaluate_policy import _policy_observation
+
+        observation = {
+            "robot_state": {
+                "ee_pos": np.zeros(3, dtype=np.float32),
+                "ee_quat": np.array([0.0, 0.0, 0.0, 1.0], dtype=np.float32),
+                "ee_pos_vel": np.zeros(3, dtype=np.float32),
+                "ee_ori_vel": np.zeros(3, dtype=np.float32),
+                "gripper_width": 0.04,
+            },
+            "color_image1": np.zeros((240, 320, 3), dtype=np.uint8),
+            "color_image2": np.zeros((240, 320, 3), dtype=np.uint8),
+            "depth_image1": np.ones((240, 320), dtype=np.float32),
+            "depth_image2": np.ones((240, 320), dtype=np.float32),
+            "skill": "pick",
+        }
+        actor = SimpleNamespace(
+            skill_dim=1,
+            gripper_action_vector=True,
+            online_guidance_point_annotation=False,
+            online_grasp_axes=False,
+        )
+        policy_obs = _policy_observation(
+            observation, actor=actor, device="cpu", binary_gripper=False
+        )
+        self.assertIn("gripper_action_vector", policy_obs)
+        self.assertNotIn("skill", policy_obs)
+        self.assertEqual(tuple(policy_obs["gripper_action_vector"].shape), (1, 1))
+
+
 if __name__ == "__main__":
     unittest.main()

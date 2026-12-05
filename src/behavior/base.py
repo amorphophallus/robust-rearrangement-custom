@@ -736,7 +736,7 @@ class Actor(torch.nn.Module, PrintParamCountMixin, metaclass=PostInitCaller):
 
             # Apply the experiment's configured spatial transform and RGB augmentation.
             image1: torch.Tensor = self.camera1_transform(image1)
-            image2: torch.Tensor = self.camera2_transform(image2)
+            image2 = self._transform_front_inference_image(image2, obs)
 
             # Encode the images and reshape back to (B, obs_horizon, -1)
             feature1: torch.Tensor = self.encoder1_proj(self.encoder1(image1)).reshape(
@@ -801,7 +801,7 @@ class Actor(torch.nn.Module, PrintParamCountMixin, metaclass=PostInitCaller):
             image2 = torch.cat([image2, depth2], dim=1)
 
             image1 = self.camera1_transform(image1)
-            image2 = self.camera2_transform(image2)
+            image2 = self._transform_front_inference_image(image2, obs)
 
             feature1 = self.encoder1_proj(self.encoder1(image1)).reshape(
                 B, self.obs_horizon, -1
@@ -1051,6 +1051,33 @@ class Actor(torch.nn.Module, PrintParamCountMixin, metaclass=PostInitCaller):
         return self.normalizer(action, "action", forward=True)
 
     # === Training Observations ===
+    def _transform_front_inference_image(self, image2, obs):
+        # Legacy image annotations (and the separately handled axes path) are
+        # already present on the rollout pixels. Online GP must be drawn here.
+        if not self.online_guidance_point_annotation or self.online_grasp_axes:
+            return self.camera2_transform(image2)
+        if self.camera2_transform.training:
+            raise RuntimeError("Online GP inference requires the eval camera transform")
+        keys = ["guidance_point_2d"]
+        if self.annotate_guidance_point_colored:
+            keys.append("guidance_skill_id")
+        missing = [key for key in keys if any(key not in o for o in obs)]
+        if missing:
+            raise KeyError(
+                "Online GP inference requires observation keys "
+                f"{missing} so post-transform rendering matches training."
+            )
+        rendered = self._transform_front_training_image(
+            image2, {key: torch.stack([o[key] for o in obs], dim=1) for key in keys}
+        )
+        # ``camera2_transform.forward`` is bypassed on this path, so forward
+        # hooks cannot see the final policy input. Real-robot input dashboards
+        # and videos subscribe here instead.
+        observer = getattr(self, "front_input_observer", None)
+        if observer is not None:
+            observer(rendered)
+        return rendered
+
     def _transform_front_training_image(
         self,
         image2: torch.Tensor,

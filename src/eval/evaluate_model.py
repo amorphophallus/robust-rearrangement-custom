@@ -31,6 +31,7 @@ from src.behavior.base import (
     model_uses_grasp_colored,
     model_uses_grasp_part,
     model_uses_grasp_axes,
+    model_uses_online_guidance_point,
     model_uses_guidance_point,
     model_uses_guidance_point_colored,
     validate_annotation_config,
@@ -609,6 +610,7 @@ def _resolve_eval_annotation_settings(
         "policy_grasp_axes_mode": uses_grasp_axes,
         "policy_guidance_point_colored": uses_guidance_point_colored,
         "policy_grasp_annotation_colored": uses_grasp_colored,
+        "policy_post_transform_gp": model_uses_online_guidance_point(cfg) and not uses_grasp_axes,
         # These five values control images persisted in the rollout pickle.
         # They intentionally come only from the CLI.
         "guidance_point_on_image": bool(args.guidance_point_on_image),
@@ -631,6 +633,7 @@ def _print_eval_annotation_resolution(resolved: Dict[str, Any]) -> None:
         f"grasp={resolved['policy_annotate_grasp']} "
         f"grasp_part={resolved['policy_grasp_part_annotate']} "
         f"grasp_axes={resolved['policy_grasp_axes_mode']} "
+        f"post_transform_gp={resolved['policy_post_transform_gp']} "
         f"guidance_point_colored={resolved['policy_guidance_point_colored']} "
         f"grasp_colored={resolved['policy_grasp_annotation_colored']}"
     )

@@ -99,6 +99,36 @@ def _project_saved_robot_base_annotation(
     raise ValueError(f"Unknown annotation projection kind: {kind}")
 
 
+def guidance_point_2d_for_observation(
+    observation: Mapping,
+    trajectory_camera_info: Mapping | None,
+    *,
+    camera: str = "color_image2",
+    guidance_noise_level: str = "clean",
+):
+    """Resolve the 2-D guidance pixel exactly as ``annotate_observation_image``.
+
+    Online (post-transform) annotation must use the same pixel the offline
+    renderer would have drawn, so both paths share this resolution order:
+    projected canonical 3-D point first, saved 2-D annotation as fallback.
+    """
+    point_2d = _project_saved_robot_base_annotation(
+        observation,
+        trajectory_camera_info,
+        camera=camera,
+        kind="point",
+        guidance_noise_level=guidance_noise_level,
+    )
+    if point_2d is None:
+        point_key = (
+            "guidance_point_2d"
+            if guidance_noise_level == "clean"
+            else f"guidance_point_2d_{guidance_noise_level}"
+        )
+        point_2d = _annotation_for_camera(observation, point_key, camera)
+    return point_2d
+
+
 def annotate_observation_image(
     observation: Mapping,
     mode: str,

@@ -51,6 +51,33 @@ from src.dataset.lmdb import (
 )
 
 
+def test_eval_online_gp_matches_training_renderer_with_eval_transform():
+    from types import SimpleNamespace
+
+    transform = FrontCameraTransform(mode="eval")
+    transform.eval()
+    actor = SimpleNamespace(
+        online_guidance_point_annotation=True,
+        online_grasp_axes=False,
+        annotate_guidance_point_colored=True,
+        camera2_transform=transform,
+    )
+    actor._transform_front_training_image = Actor._transform_front_training_image.__get__(actor)
+    # The dimensions represent two environments and two observation steps.
+    points = torch.tensor([[[80., 100.], [90., 101.]], [[100., 102.], [110., 103.]]])
+    ids = torch.tensor([[0, 1], [1, 0]])
+    images = torch.zeros(4, 4, 240, 320)
+    images[:, 3] = 1.2
+    obs = [{"guidance_point_2d": points[:, i], "guidance_skill_id": ids[:, i]} for i in range(2)]
+    drawn = Actor._transform_front_inference_image(actor, images, obs)
+    expected = actor._transform_front_training_image(
+        images, {"guidance_point_2d": points, "guidance_skill_id": ids}
+    )
+    torch.testing.assert_close(drawn, expected)
+    assert torch.count_nonzero(drawn[:, :3]) > 0
+    torch.testing.assert_close(drawn[:, 3], torch.full((4, 224, 224), 1.2))
+
+
 def _create_synthetic_lmdb(
     lmdb_path: Path,
     *,
