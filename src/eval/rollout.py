@@ -1876,6 +1876,7 @@ def calculate_success_rate(
     state_bank_stride: int = 0,
     state_bank_include_preview: bool = True,
     state_bank_source_metadata: Optional[dict] = None,
+    collection_metadata: Optional[dict] = None,
 ) -> RolloutStats:
 
     use_target_mode = target_successes is not None and target_successes > 0
@@ -2430,6 +2431,7 @@ def calculate_success_rate(
                         guidance_noise_episode_index=(
                             previous_total_rollouts + env_idx
                         ),
+                        collection_metadata=collection_metadata,
                     )
                     saved_rollouts_count += 1
 

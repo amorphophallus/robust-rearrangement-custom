@@ -76,6 +76,16 @@ class V6PickleContractTest(unittest.TestCase):
         )
         self.assertEqual(summary["frames"], 2)
 
+    def test_accepts_all_real_annotation_tasks_without_projection_check(self):
+        for task in ("one_leg", "round_table", "lamp"):
+            with self.subTest(task=task):
+                data = trajectory()
+                data["task"] = task
+                summary = validate_v6_buffered_trajectory(
+                    data, verify_projection=False
+                )
+                self.assertEqual(summary["frames"], 2)
+
     def test_rejects_gap_and_vlm_metadata(self):
         data = trajectory()
         data["action_target_timestamps_ns"][1] += 100_000_000

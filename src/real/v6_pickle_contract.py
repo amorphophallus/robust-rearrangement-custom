@@ -146,12 +146,13 @@ def validate_v6_buffered_trajectory(
 
     projection_annotator = None
     if verify_projection:
-        if trajectory.get("task", trajectory.get("furniture")) != "one_leg":
-            _fail(source, "v6 projection audit currently supports only one_leg")
+        task = trajectory.get("task", trajectory.get("furniture"))
+        if task not in {"one_leg", "round_table", "lamp"}:
+            _fail(source, f"unsupported FurnitureBench task {task!r}")
         from src.eval.real_skill_annotation_util import RealSkillAnnotationSession
 
         projection_annotator = RealSkillAnnotationSession(
-            "one_leg", trajectory.get("camera_info"), mode="offline"
+            str(task), trajectory.get("camera_info"), mode="offline"
         ).annotator
 
     for index, (observation, target_ns, timing) in enumerate(

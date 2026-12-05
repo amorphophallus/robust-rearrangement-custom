@@ -8,7 +8,10 @@ from tempfile import TemporaryDirectory
 import numpy as np
 
 from src.data_processing.process_pickles import process_pickle_file
-from scripts.data_collection.collect_furniturebench import evaluation_environment
+from scripts.data_collection.collect_furniturebench import (
+    evaluation_environment,
+    saved_success_pickles,
+)
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -18,6 +21,44 @@ class FurnitureBenchDataCollectionCliTest(unittest.TestCase):
     def test_collection_subprocess_uses_requested_data_root(self):
         requested = Path("/tmp/furniturebench-production-root")
         self.assertEqual(evaluation_environment(requested)["DATA_DIR_RAW"], str(requested))
+
+    def test_saved_success_pickles_ignores_failure_and_other_files(self):
+        with TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            (root / "success").mkdir()
+            (root / "failure").mkdir()
+            (root / "success" / "a.pkl").touch()
+            (root / "success" / "b.pkl.xz").touch()
+            (root / "success" / "notes.txt").touch()
+            (root / "failure" / "c.pkl").touch()
+            self.assertEqual(
+                [path.name for path in saved_success_pickles(root)],
+                ["a.pkl", "b.pkl.xz"],
+            )
+
+    def test_collect_dry_run_supports_camera_preset_and_full_frame_flag(self):
+        command = [
+            sys.executable,
+            str(ROOT / "scripts/data_collection/collect_furniturebench.py"),
+            "--tasks",
+            "one_leg",
+            "--target-successes",
+            "1",
+            "--annotation-source",
+            "scripted",
+            "--output-suffix",
+            "unit-test-clean-raw",
+            "--base-seed",
+            "20901000",
+            "--preserve-full-frame-images",
+            "--dry-run",
+        ]
+        result = subprocess.run(command, cwd=ROOT, check=True, text=True, capture_output=True)
+        output = result.stdout
+        self.assertIn("--sim-front-camera-preset locked_20260910", output)
+        self.assertIn("--preserve-full-frame-images", output)
+        self.assertIn("preserve_full_frame_images=True", output)
+        self.assertNotIn("--guidance-point-on-image", output)
 
     def test_collect_dry_run_records_metadata_without_mutating_images(self):
         command = [

@@ -1842,6 +1842,14 @@ if __name__ == "__main__":
                             if args.state_bank_out_dir
                             else None
                         ),
+                        collection_metadata={
+                            "sim_front_camera_preset": (
+                                getattr(env, "sim_front_camera_preset", None)
+                                or args.sim_front_camera_preset
+                            ),
+                            "simulator_seed": int(args.seed),
+                            "randomness": args.randomness,
+                        },
                     )
 
                     if args.store_video_wandb:
