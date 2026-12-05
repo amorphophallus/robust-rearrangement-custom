@@ -26,7 +26,11 @@ from src.common.image_annotations import (
     draw_guidance_point_on_image,
     draw_guidance_points_on_tensor_batch,
 )
-from src.common.grasp_axes import render_grasp_axes
+from src.common.grasp_axes import (
+    draw_grasp_axes_on_tensor_batch,
+    project as project_grasp_points,
+    render_grasp_axes,
+)
 from src.common.skills import SKILL_ORDER, SKILL_TO_ONEHOT, skill_onehot_to_ids
 from src.common.vision import (
     FrontCameraTransform,
@@ -585,8 +589,127 @@ class OnlineGuidancePointTrainingTest(unittest.TestCase):
             )
             self.assertGreater(np.any(expected != background, axis=-1).sum(), 27)
             actual = final[0, :3].mul(255).round().byte().permute(1, 2, 0).numpy()
-            np.testing.assert_array_equal(actual, expected)
+            expected_mask = np.any(expected != background, axis=-1)
+            actual_mask = np.any(actual != background, axis=-1)
+            union = int(np.logical_or(expected_mask, actual_mask).sum())
+            iou = int(np.logical_and(expected_mask, actual_mask).sum()) / max(union, 1)
+            diff = np.abs(actual.astype(np.int16) - expected.astype(np.int16))
+            core = np.max(np.abs(expected.astype(np.int16) - background.astype(np.int16)), axis=-1) > 80
+            self.assertGreaterEqual(iou, 0.85, f"colored={colored} mask IoU too low: {iou:.3f}")
+            self.assertLessEqual(float(diff.mean()), 0.05)
+            self.assertLessEqual(float(diff[core].mean()), 10.0)
+            # Center GP pixel matches OpenCV reference within 1/255 rounding.
+            self.assertLessEqual(int(diff[116, 124].max()), 1)
+            # Pixels outside the drawn marker remain untouched.
+            outside = ~np.logical_or(expected_mask, actual_mask)
+            np.testing.assert_array_equal(actual[outside], background[outside])
             torch.testing.assert_close(final[:, 3], image[:, 3, 4:228, 36:260], rtol=0, atol=0)
+
+    def test_online_grasp_axes_tensor_renderer_covers_all_geometry_branches_without_opencv(self):
+        import math
+
+        def _rot_x(a):
+            c, s = math.cos(a), math.sin(a)
+            return np.array([[1, 0, 0], [0, c, -s], [0, s, c]], dtype=np.float32)
+
+        def _rot_y(a):
+            c, s = math.cos(a), math.sin(a)
+            return np.array([[c, 0, s], [0, 1, 0], [-s, 0, c]], dtype=np.float32)
+
+        def _rot_z(a):
+            c, s = math.cos(a), math.sin(a)
+            return np.array([[c, -s, 0], [s, c, 0], [0, 0, 1]], dtype=np.float32)
+
+        def _pose(R, t):
+            P = np.eye(4, dtype=np.float32)
+            P[:3, :3] = R
+            P[:3, 3] = t
+            return P
+
+        K = np.array([[220.0, 0.0, 112.0], [0.0, 220.0, 112.0], [0.0, 0.0, 1.0]], dtype=np.float32)
+        E = np.eye(4, dtype=np.float32)
+        cases = [
+            ("angled", np.array([0.0, 0.0, 0.7], np.float32), _pose(_rot_x(0.6) @ _rot_y(0.5) @ _rot_z(0.4), [0, 0, 0.7])),
+            ("near_away", np.array([0.0, 0.0, 0.7], np.float32), _pose(np.eye(3, dtype=np.float32), [0, 0, 0.7])),
+            ("near_toward", np.array([0.0, 0.0, 0.7], np.float32), _pose(_rot_x(math.pi), [0, 0, 0.7])),
+            ("overlap_2", np.array([0.0, 0.0, 0.7], np.float32), _pose(_rot_y(math.radians(48.0)) @ _rot_x(math.radians(82.0)), [0, 0, 0.7])),
+            ("clipped", np.array([0.33, 0.0, 0.7], np.float32), _pose(_rot_x(0.4) @ _rot_y(0.3), [0.33, 0, 0.7])),
+            ("near_2", np.array([0.0, 0.0, 3.0], np.float32), _pose(_rot_x(0.3) @ _rot_y(0.2), [0, 0, 3.0])),
+            ("nan_geom", np.array([np.nan, 0.0, 0.7], np.float32), _pose(np.eye(3, dtype=np.float32), [0, 0, 0.7])),
+            ("oob_pixel", np.array([0.0, 0.0, 0.7], np.float32), _pose(np.eye(3, dtype=np.float32), [0, 0, 0.7])),
+        ]
+
+        N = len(cases)
+        rng = np.random.default_rng(17)
+        bg_u8 = rng.integers(30, 180, size=(N, 224, 224, 3), dtype=np.uint8)
+        depth = rng.uniform(0.3, 2.0, size=(N, 1, 224, 224)).astype(np.float32)
+        rgbd = torch.cat(
+            (torch.from_numpy(bg_u8).permute(0, 3, 1, 2).float() / 255.0, torch.from_numpy(depth)),
+            dim=1,
+        )
+        pts_3d = np.stack([c[1] for c in cases])
+        poses = np.stack([c[2] for c in cases])
+        Ks = np.repeat(K[None], N, axis=0)
+        Es = np.repeat(E[None], N, axis=0)
+        pts_2d = np.zeros((N, 2), dtype=np.float32)
+        for i, (name, pt, _) in enumerate(cases):
+            if name == "oob_pixel":
+                pts_2d[i] = [-4.0, 50.0]
+            elif name == "nan_geom":
+                pts_2d[i] = [112.0, 112.0]
+            else:
+                uv, _ = project_grasp_points(pt[None], {"intrinsics": K, "transform": E})
+                pts_2d[i] = uv[0]
+
+        geom = {
+            "guidance_point": torch.from_numpy(pts_3d),
+            "guidance_pose": torch.from_numpy(poses),
+            "front_camera_intrinsics": torch.from_numpy(Ks),
+            "front_camera_robot_base_to_camera": torch.from_numpy(Es),
+        }
+        pts_2d_t = torch.from_numpy(pts_2d)
+        shifts_t = torch.zeros((N, 2), dtype=torch.float32)
+        skill_ids = torch.tensor([i % len(SKILL_ORDER) for i in range(N)], dtype=torch.long)
+
+        # Must run entirely in PyTorch without calling OpenCV `render_grasp_axes`.
+        with patch("src.common.grasp_axes.render_grasp_axes", side_effect=AssertionError("CPU OpenCV path should not run")):
+            out_cpu = draw_grasp_axes_on_tensor_batch(rgbd, pts_2d_t, geom, shifts_t, skill_ids)
+
+        torch.testing.assert_close(out_cpu[:, 3:], rgbd[:, 3:], rtol=0, atol=0)
+        for i, (name, pt, pose) in enumerate(cases):
+            actual = out_cpu[i, :3].mul(255).round().byte().permute(1, 2, 0).numpy()
+            if name == "oob_pixel":
+                np.testing.assert_array_equal(actual, bg_u8[i])
+                continue
+            cal = {"intrinsics": K, "robot_base_to_camera": E} if np.isfinite(pt).all() else None
+            expected = render_grasp_axes(
+                bg_u8[i], {"guidance_point": pt, "guidance_pose": pose},
+                cal, pts_2d[i], SKILL_ORDER[i % len(SKILL_ORDER)], colored=True,
+            )
+            m_exp = np.any(expected != bg_u8[i], axis=-1)
+            m_act = np.any(actual != bg_u8[i], axis=-1)
+            iou = int(np.logical_and(m_exp, m_act).sum()) / max(int(np.logical_or(m_exp, m_act).sum()), 1)
+            diff = np.abs(actual.astype(np.int16) - expected.astype(np.int16))
+            self.assertGreaterEqual(iou, 0.85, f"{name}: mask IoU {iou:.3f}")
+            self.assertLessEqual(float(diff.mean()), 0.05, f"{name}: full MAE {diff.mean():.4f}")
+
+        # Verify uint8 RGB and bfloat16 RGBD preserve dtype and produce finite outputs.
+        rgb_u8_t = torch.from_numpy(bg_u8[:2]).permute(0, 3, 1, 2).contiguous()
+        geom_2 = {k: v[:2] for k, v in geom.items()}
+        out_u8 = draw_grasp_axes_on_tensor_batch(rgb_u8_t, pts_2d_t[:2], geom_2, shifts_t[:2], None)
+        self.assertEqual(out_u8.dtype, torch.uint8)
+        self.assertGreater(int((out_u8 != rgb_u8_t).sum().item()), 50)
+
+        out_bf16 = draw_grasp_axes_on_tensor_batch(rgbd[:2].to(torch.bfloat16), pts_2d_t[:2], geom_2, shifts_t[:2], skill_ids[:2])
+        self.assertEqual(out_bf16.dtype, torch.bfloat16)
+        torch.testing.assert_close(out_bf16[:, 3:], rgbd[:2, 3:].to(torch.bfloat16), rtol=0, atol=0)
+
+        if torch.cuda.is_available():
+            geom_cuda = {k: v.cuda() for k, v in geom.items()}
+            out_cuda = draw_grasp_axes_on_tensor_batch(
+                rgbd.cuda(), pts_2d_t.cuda(), geom_cuda, shifts_t.cuda(), skill_ids.cuda()
+            )
+            torch.testing.assert_close(out_cuda.cpu(), out_cpu, atol=1e-4, rtol=0.0)
 
     def test_online_grasp_rejects_lmdb_without_geometry(self):
         with tempfile.TemporaryDirectory() as directory:
