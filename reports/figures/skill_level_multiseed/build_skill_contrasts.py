@@ -1,4 +1,4 @@
-"""Plot pooled skill-completion changes for the paper's Figure 2."""
+"""Plot the two primary TAGPoint skill-level contrasts."""
 
 from __future__ import annotations
 
@@ -9,7 +9,6 @@ import matplotlib as mpl
 
 mpl.use("Agg")
 import matplotlib.pyplot as plt
-from matplotlib.patches import Patch
 import numpy as np
 
 
@@ -17,15 +16,15 @@ HERE = Path(__file__).resolve().parent
 SOURCE = HERE.parents[1] / "data" / "skill_level_multiseed" / "cross_task_skill_type.csv"
 STEM = HERE / "skill_level_condition_contrasts_multiseed"
 SKILLS = ("push", "pick", "place", "screw")
-CONDITIONS = (
-    ("rgbd_skill", "Skill", "#DAB77D"),
-    ("rgbd_gp", "GP", "#91B2C9"),
-    ("rgbd_gp_skill", "GP+skill", "#689F8E"),
+TAG = "rgbd_colored_gp"
+COMPARISONS = (
+    ("rgbd", "TAGPoint − RGB-D", "#C65A46"),
+    ("rgbd_gp", "TAGPoint − GP", "#477A9F"),
 )
 
 
 def load_rates() -> dict[tuple[str, str], float]:
-    selected = {"rgbd", *(condition for condition, _, _ in CONDITIONS)}
+    selected = {TAG, *(condition for condition, _, _ in COMPARISONS)}
     rates: dict[tuple[str, str], float] = {}
     with SOURCE.open(newline="", encoding="utf-8") as stream:
         for row in csv.DictReader(stream):
@@ -70,14 +69,14 @@ def main() -> None:
     figure = plt.figure(figsize=(7.2, 3.19))
     axis = figure.add_axes([0.10, 0.24, 0.87, 0.60])
     centers = np.arange(len(SKILLS), dtype=float)
-    width = 0.205
+    width = 0.30
 
-    for index, (condition, label, color) in enumerate(CONDITIONS):
+    for index, (baseline, label, color) in enumerate(COMPARISONS):
         values = [
-            100 * (rates[condition, skill] - rates["rgbd", skill])
+            100 * (rates[TAG, skill] - rates[baseline, skill])
             for skill in SKILLS
         ]
-        x_positions = centers + (index - 1) * width
+        x_positions = centers + (index - 0.5) * width
         axis.bar(
             x_positions,
             values,
@@ -86,6 +85,7 @@ def main() -> None:
             edgecolor="white",
             linewidth=0.25,
             zorder=3,
+            label=label,
         )
         for x, value in zip(x_positions, values):
             axis.text(
@@ -100,22 +100,15 @@ def main() -> None:
 
     axis.set_xlim(-0.55, 3.55)
     axis.set_xticks(centers, [skill.capitalize() for skill in SKILLS])
-    axis.set_ylim(-15.5, 12.5)
-    axis.set_yticks([-15, -10, -5, 0, 5, 10])
-    axis.set_ylabel("Change in conditional completion vs RGB-D (pp)")
+    axis.set_ylim(-6.0, 11.0)
+    axis.set_yticks([-5, 0, 5, 10])
+    axis.set_ylabel("TAGPoint completion-rate difference (pp)")
     axis.grid(axis="y", color="#E7E7E7", linewidth=0.5)
     axis.axhline(0, color="#42515A", linewidth=0.8, zorder=4)
     axis.set_axisbelow(True)
     axis.tick_params(axis="x", length=0, pad=7)
-    figure.text(0.055, 0.945, "Skill-level changes relative to RGB-D", fontsize=10)
-    figure.legend(
-        handles=[Patch(facecolor=color, label=label) for _, label, color in CONDITIONS],
-        loc="upper center",
-        bbox_to_anchor=(0.77, 0.96),
-        ncol=3,
-        handlelength=1.2,
-        columnspacing=1.5,
-    )
+    figure.text(0.055, 0.945, "Cascading skill-level TAGPoint contrasts", fontsize=10)
+    figure.legend(loc="upper center", bbox_to_anchor=(0.76, 0.96), ncol=2)
 
     figure.savefig(STEM.with_suffix(".pdf"), facecolor="white")
     figure.savefig(STEM.with_suffix(".svg"), facecolor="white")

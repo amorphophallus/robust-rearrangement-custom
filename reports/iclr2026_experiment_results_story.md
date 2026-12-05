@@ -1,6 +1,6 @@
 # ICLR 2026 实验结果与论文叙事整理
 
-> 整理日期：2026-09-21（aligned main 第三 seed 与下游 baseline 同步）<br>
+> 整理日期：2026-09-25（GP/TAGPoint 新训练 seed 与 skill-level 数据同步）<br>
 > main 第三 seed canonical eval 源码快照：`073d38bb2f09e0123d27dd8d0a220b1046310dd7`；corrected eval-seed-1 repeat 使用同 root/FurnitureBench reference 的冻结 evaluator bundle，并按相同 camera/depth contract 审计<br>
 > VLM 覆盖范围噪声 campaign 基线：`main@f6877ff75418b4f4af835f3b4a9dfecea0ffc9ab`<br>
 > 原始文档：`D:\ZJU\研一春夏\ICLR2026\实验结果整理\实验结果整理.md`<br>
@@ -44,6 +44,8 @@ Long-horizon furniture assembly requires robots to switch across tasks and stage
 **Experimental setting.** We evaluate DiT policies on one-leg, round-table and lamp with 36 rollouts per checkpoint and task. All registered conditions use three training runs. The original RGB and RGB-D checkpoints are excluded because they belong to an erroneous data/checkpoint lineage; their three valid replacement runs use the per-task minimum over evaluation seeds 0 and 1.
 
 **Results.** In the controlled two-run lineage, RGB-D reaches `51.39±0.65%` overall success. Skill-only reaches `54.17±1.96%`, coloured GP reaches `59.72±5.89%`, and GP+skill reaches `63.43±5.89%`. The average gain of these three semantic conditions is `+2.78 pp` on one-leg, `+8.33 pp` on round-table and `+12.04 pp` on lamp. In the broader registered table, GP+skill has the highest point estimate (`63.27±4.18%`) and coloured GP the second (`58.64±4.57%`); the latter includes a user-requested max selection over two formal round_table trials, so mixed lineages and registration rules limit strict ranking claims.
+
+For the proposed interface, the two primary registered-table contrasts are: TAGPoint−RGB-D, which measures the overall value of the coloured condition, and TAGPoint−plain GP, which isolates the incremental value of colour semantics over a spatial point. Overall these are `+6.17 pp` and `+1.54 pp`. By task, TAGPoint−RGB-D is `+0.92/+9.26/+8.33 pp` on one-leg/round-table/lamp, while TAGPoint−GP is `−1.86/+5.55/+0.93 pp`. The benefit is therefore concentrated in the longer round-table and lamp tasks rather than uniform across tasks.
 
 The controlled lineage remains the appropriate ablation for spatial and semantic information. In the broader registered table, GP+skill minus GP is `+3.70`, `+3.70` and `+11.11 pp`, while coloured GP minus GP is mixed (`−1.86`, `+5.55`, `+0.93 pp`) and includes the max-selected retry. GP+skill is an information-rich reference, while coloured GP is the scalable visual interface; the broad-table differences are not causal estimates.
 
@@ -155,35 +157,35 @@ Formal VLM guidance evaluation 中，Point family 完成 `181/324=55.9%` 个 rol
 
 #### 数据范围与统计口径
 
-原分析使用 66 份 task JSON；本轮加入 `2026091701` RGB-D 的 3 份 aligned task JSON，共 69 份。RGB-D+skill、colored GP（TAGPoint）、GP+skill、grasp 与 colored grasp 各合并 3 个训练 checkpoint；plain GP 沿用 3 个原始 checkpoint。RGB-D 排除 original checkpoint，使用 `2026090701`、`2026090702`、`2026091701` 三组 checkpoint。每个 checkpoint/task 为 36 条 rollout。统计继续采用完整语义标签的 pooled 条件完成率 `100×ΣC/ΣR`，与旧图逻辑一致；这不是 task-level mean ± std 的替代。
+完整目录登记 69 份 task JSON；本节只展示 RGB-D、plain GP、TAGPoint 三个主对照的 27 份。plain GP 更新为 `autumn-dust-13`、`icy-vortex-9`、`2026092201`，TAGPoint 更新为 `2026090701`、`2026090702`、`2026092201`；新 `2026092201` 分别替换旧 skill-level 表中的 `rare-monkey-4` 与 `absurd-voice-2`。TAGPoint `2026092201/round_table` 沿用主实验 max-selected `19/36` trial 及选择回执。下表先在每个训练 seed 内计算 C/R，再报告三 seed mean±sample std；方括号为 pooled `[ΣC/ΣR]`。
 
 #### 更新后的核心结果
 
-| Condition | n_train | Push | Pick | Place | Insert | Screw |
-|---|---:|---:|---:|---:|---:|---:|
-| RGB-D | 3 | 98.15% (318/324) | 98.12% (523/533) | 77.78% (322/414) | 98.32% (292/297) | 92.12% (269/292) |
-| RGB-D+skill | 3 | 96.91% (314/324) | 96.32% (498/517) | 77.12% (300/389) | 96.74% (267/276) | 91.39% (244/267) |
-| RGB-D+GP | 3 | 99.38% (322/324) | 96.00% (504/525) | 83.84% (332/396) | 99.67% (304/305) | 78.29% (238/304) |
-| RGB-D+colored GP (TAGPoint) | 3 | 96.91% (314/324) | 98.10% (517/527) | 80.15% (327/408) | 98.66% (295/299) | 88.81% (262/295) |
-| RGB-D+GP+skill | 3 | 97.53% (316/324) | 96.86% (525/542) | **86.99% (361/415)** | 99.38% (320/322) | 88.09% (281/319) |
+| Condition | n_train | Push | Pick | Place | Screw |
+|---|---:|---:|---:|---:|---:|
+| RGB-D | 3 | 98.15±0.93% [318/324] | 98.13±0.31% [523/533] | 77.78±2.17% [322/414] | 92.14±2.44% [269/292] |
+| RGB-D+GP | 3 | 98.77±1.41% [320/324] | 96.79±0.63% [512/529] | 83.62±0.19% [337/403] | 83.83±8.17% [261/311] |
+| RGB-D+colored GP (TAGPoint) | 3 | 95.99±1.41% [311/324] | 97.52±1.20% [514/527] | 79.49±0.94% [322/405] | 93.04±1.89% [270/290] |
 
-三 seed RGB-D 在 Push/Pick 上已接近饱和，因此旧版“condition 的收益主要集中于 Push/Pick”不再成立。最清楚的正向差异转移到 Place：相对 RGB-D，plain GP 为 `+6.06 pp`，TAGPoint 为 `+2.37 pp`，GP+skill 为 `+9.21 pp`；skill-only 与 RGB-D 基本持平（`-0.66 pp`）。在已有 skill condition 时加入 GP，Place 从 `77.12% (300/389)` 提高到 `86.99% (361/415)`，增加 `9.87 pp`。
+本节不再用 task 间总体成功率作为 skill-level 主结论，而是定位完整 stage。相对 RGB-D，较明显的正向 stage 是 `round_table/leg-top-place +5.26 pp`、`lamp/bulb-base-screw +4.18 pp` 和 `one_leg/leg-top-screw +2.09 pp`。相对 plain GP，颜色语义增量最集中于 Screw：`one_leg/leg-top-screw +5.16 pp`、`round_table/leg-top-screw +15.16 pp`、`lamp/bulb-base-screw +11.60 pp`；与此同时，TAGPoint 在 `round_table/leg-top-place` 和 `lamp/bulb-base-place` 分别低 `10.94/7.97 pp`。因此 plain GP 的阶段强项是 Place，TAGPoint 的主要增量是 Screw。
 
-![四类 skill 相对新 RGB-D 的 multi-seed 差值](./figures/skill_level_multiseed/skill_level_condition_contrasts_multiseed.png)
+上述逐 stage mean 差仍来自不同 checkpoint 集合。唯一共享的训练 seed `2026092201` 并未复现 pooled Screw 优势：TAGPoint 为 `91.49% (86/94)`，GP 为 `92.31% (96/104)`。因此颜色语义增量目前是由多个完整 Screw stage 的一致 pattern 支持的机制线索，而不是 matched-seed 因果结论。
 
-[矢量 PDF](./figures/skill_level_multiseed/skill_level_condition_contrasts_multiseed.pdf)
+![逐完整 skill stage 的 TAGPoint multi-seed 差值](./figures/skill_level_multiseed/skill_level_stage_contrasts_multiseed.png)
 
-图 3 | Multi-seed Push、Pick、Place、Screw 条件完成率差值。横轴为四类 skill，纵轴为完成率差值（pp）；每组相邻三根竖柱依次为 skill、GP、GP+skill，分别直接减去该 skill 的 RGB-D pooled 完成率；Insert 不在图中。RGB-D、GP、skill 与 GP+skill 均使用三个训练 checkpoint。柱高为 pooled `ΣC/ΣR` 的差值，不是 seed mean，也不是 paired trajectory 的因果效应；RGB-D 第三 seed 没有匹配的 conditional run。
+[矢量 PDF](./figures/skill_level_multiseed/skill_level_stage_contrasts_multiseed.pdf)
+
+图 3 | Multi-seed cascading 逐完整 stage 差值。两面板分别为 `TAGPoint−RGB-D` 和 `TAGPoint−plain GP`，使用三 seed mean；Insert 因当前 stage 设计问题不进入展示。
 
 ![四个 Place 步骤的 multi-seed condition 对比](./figures/skill_level_multiseed/skill_level_place_comparison_multiseed.png)
 
 [矢量 PDF](./figures/skill_level_multiseed/skill_level_place_comparison_multiseed.pdf)
 
-图 4 | Multi-seed Place 步骤分析。四种 condition 均合并三个训练 checkpoint。GP+skill 相对 skill-only 在四个 Place 标签上均为正，增量依次为 `+5.07`、`+4.99`、`+12.07` 和 `+18.10 pp`。hood placement 因标签覆盖不完整继续排除。
+图 4 | Multi-seed cascading Place 步骤分析。a 比较 RGB-D、plain GP、TAGPoint；b 给出 `TAGPoint−RGB-D` 和 `TAGPoint−plain GP`。TAGPoint 相对 RGB-D 在四个标签中有三个为正，但相对 plain GP 仅 one-leg 为正，说明空间点的主要局部优势位于 Place，颜色语义的增量不应由 Place 单独支撑。hood placement 因历史标签覆盖不完整继续排除。
 
-该分析仍受 stage-entry distribution 影响：各 policy 从任务起点执行，后续阶段的零件位姿、抓取状态与机器人状态由前序行为共同决定。因此 pooled C/R 可用于定位当前流程差异，但不等同于固定入口状态下的独立 skill 能力；original 与 supplemental checkpoint 的数据/评测 lineage 也不完全一致。
+这套 main-exp skill analysis 仍受 stage-entry distribution 影响：各 policy 从任务起点执行，后续阶段的物体/机器人状态由前序行为共同决定，因而同时测量当前阶段能力与 compounding error。相对地，[fixed state-bank analysis](./clean_skill_level_analysis_results_20260924.md) 从统一 expert state 启动，主要测当前阶段的局部操控与 spatial grounding。固定入口下 TAGPoint−RGB-D 的 Push/Pick/Place/Screw 为 `+0.46/-0.46/-0.28/-0.18 pp`，TAGPoint−GP 为 `0.00/+1.04/-3.06/+1.21 pp`，没有广泛的局部成功率优势。
 
-Screw 是非均匀收益的反例：GP 的 pooled Screw 为 `78.29% (238/304)`，低于 RGB-D 的 `92.12% (269/292)`。TAGPoint 与 GP+skill 的 pooled Screw 分别为 `88.81%` 与 `88.09%`。二维位置不足以单独说明旋转接触过程，是与数据相容的解释，但不同入口状态与 checkpoint lineage 使该解释尚非因果结论。
+两套结果合起来支持更精确的机制叙事：空间点本身主要改善 Place；颜色语义对固定入口局部操控只有小幅 Pick/Screw 增量，但在 cascading 的完整 Screw stage 上出现更大的正向差异。因此 TAGPoint 的总体价值更可能来自在长时程执行中维持正确动作语义、减少历史偏差演化为后段失败，而不是普遍提高每个 isolated skill。这是跨 protocol 的描述性解释，不是 compounding error 的严格因果分解。
 
 
 ### 2.5 VLM 引导下的端到端评测

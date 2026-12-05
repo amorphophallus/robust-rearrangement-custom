@@ -34,11 +34,16 @@ rgbd_colored_gp,RGB-D+colored GP (TAGPoint),2026090702,pick,174,169,0.9712643678
 rgbd_colored_gp,RGB-D+colored GP (TAGPoint),2026090702,place,133,105,0.7894736842105263
 rgbd_colored_gp,RGB-D+colored GP (TAGPoint),2026090702,push,108,102,0.9444444444444444
 rgbd_colored_gp,RGB-D+colored GP (TAGPoint),2026090702,screw,93,86,0.9247311827956989
-rgbd_colored_gp,RGB-D+colored GP (TAGPoint),absurd-voice-2,insert,100,99,0.99
-rgbd_colored_gp,RGB-D+colored GP (TAGPoint),absurd-voice-2,pick,175,172,0.9828571428571429
-rgbd_colored_gp,RGB-D+colored GP (TAGPoint),absurd-voice-2,place,136,110,0.8088235294117647
-rgbd_colored_gp,RGB-D+colored GP (TAGPoint),absurd-voice-2,push,108,108,1.0
-rgbd_colored_gp,RGB-D+colored GP (TAGPoint),absurd-voice-2,screw,99,78,0.7878787878787878
+rgbd_colored_gp,RGB-D+colored GP (TAGPoint),2026092201,insert,96,94,0.9791666666666666
+rgbd_colored_gp,RGB-D+colored GP (TAGPoint),2026092201,pick,175,169,0.9657142857142857
+rgbd_colored_gp,RGB-D+colored GP (TAGPoint),2026092201,place,133,105,0.7894736842105263
+rgbd_colored_gp,RGB-D+colored GP (TAGPoint),2026092201,push,108,105,0.9722222222222222
+rgbd_colored_gp,RGB-D+colored GP (TAGPoint),2026092201,screw,94,86,0.9148936170212766
+rgbd_gp,RGB-D+GP,2026092201,insert,105,104,0.9904761904761905
+rgbd_gp,RGB-D+GP,2026092201,pick,178,171,0.9606741573033708
+rgbd_gp,RGB-D+GP,2026092201,place,134,112,0.835820895522388
+rgbd_gp,RGB-D+GP,2026092201,push,108,105,0.9722222222222222
+rgbd_gp,RGB-D+GP,2026092201,screw,104,96,0.9230769230769231
 rgbd_gp,RGB-D+GP,autumn-dust-13,insert,101,100,0.9900990099009901
 rgbd_gp,RGB-D+GP,autumn-dust-13,pick,174,169,0.9712643678160919
 rgbd_gp,RGB-D+GP,autumn-dust-13,place,133,111,0.8345864661654135
@@ -49,11 +54,6 @@ rgbd_gp,RGB-D+GP,icy-vortex-9,pick,177,172,0.9717514124293786
 rgbd_gp,RGB-D+GP,icy-vortex-9,place,136,114,0.8382352941176471
 rgbd_gp,RGB-D+GP,icy-vortex-9,push,108,107,0.9907407407407407
 rgbd_gp,RGB-D+GP,icy-vortex-9,screw,107,89,0.8317757009345794
-rgbd_gp,RGB-D+GP,rare-monkey-4,insert,97,97,1.0
-rgbd_gp,RGB-D+GP,rare-monkey-4,pick,174,163,0.9367816091954023
-rgbd_gp,RGB-D+GP,rare-monkey-4,place,127,107,0.84251968503937
-rgbd_gp,RGB-D+GP,rare-monkey-4,push,108,107,0.9907407407407407
-rgbd_gp,RGB-D+GP,rare-monkey-4,screw,97,73,0.7525773195876289
 rgbd_gp_skill,RGB-D+GP+skill,2026090701,insert,108,107,0.9907407407407407
 rgbd_gp_skill,RGB-D+GP+skill,2026090701,pick,182,177,0.9725274725274725
 rgbd_gp_skill,RGB-D+GP+skill,2026090701,place,140,120,0.8571428571428571

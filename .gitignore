@@ -119,6 +119,9 @@ tmp
 *.out
 
 *.csv
+!reports/data/skill_level_multiseed/stage_seed_summary.csv
+!reports/data/skill_level_multiseed/state_bank_vs_cascading.csv
+!reports/data/skill_level_multiseed/overall_gap_source_alignment.csv
 
 logs/
 scene.xml

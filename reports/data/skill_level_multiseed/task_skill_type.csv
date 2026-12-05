@@ -29,36 +29,36 @@ rgbd,RGB-D,3,round_table,pick,187,179,0.9572192513368984
 rgbd,RGB-D,3,round_table,place,179,146,0.8156424581005587
 rgbd,RGB-D,3,round_table,push,108,108,1.0
 rgbd,RGB-D,3,round_table,screw,142,138,0.971830985915493
-rgbd_colored_gp,RGB-D+colored GP (TAGPoint),3,lamp,insert,56,56,1.0
-rgbd_colored_gp,RGB-D+colored GP (TAGPoint),3,lamp,pick,135,133,0.9851851851851852
-rgbd_colored_gp,RGB-D+colored GP (TAGPoint),3,lamp,place,132,84,0.6363636363636364
+rgbd_colored_gp,RGB-D+colored GP (TAGPoint),3,lamp,insert,52,52,1.0
+rgbd_colored_gp,RGB-D+colored GP (TAGPoint),3,lamp,pick,134,133,0.9925373134328358
+rgbd_colored_gp,RGB-D+colored GP (TAGPoint),3,lamp,place,132,79,0.5984848484848485
 rgbd_colored_gp,RGB-D+colored GP (TAGPoint),3,lamp,push,108,106,0.9814814814814815
-rgbd_colored_gp,RGB-D+colored GP (TAGPoint),3,lamp,screw,56,38,0.6785714285714286
-rgbd_colored_gp,RGB-D+colored GP (TAGPoint),3,one_leg,insert,96,95,0.9895833333333334
-rgbd_colored_gp,RGB-D+colored GP (TAGPoint),3,one_leg,pick,208,208,1.0
-rgbd_colored_gp,RGB-D+colored GP (TAGPoint),3,one_leg,place,100,96,0.96
-rgbd_colored_gp,RGB-D+colored GP (TAGPoint),3,one_leg,push,108,100,0.9259259259259259
-rgbd_colored_gp,RGB-D+colored GP (TAGPoint),3,one_leg,screw,95,94,0.9894736842105263
-rgbd_colored_gp,RGB-D+colored GP (TAGPoint),3,round_table,insert,147,144,0.9795918367346939
-rgbd_colored_gp,RGB-D+colored GP (TAGPoint),3,round_table,pick,184,176,0.9565217391304348
-rgbd_colored_gp,RGB-D+colored GP (TAGPoint),3,round_table,place,176,147,0.8352272727272727
+rgbd_colored_gp,RGB-D+colored GP (TAGPoint),3,lamp,screw,52,37,0.7115384615384616
+rgbd_colored_gp,RGB-D+colored GP (TAGPoint),3,one_leg,insert,93,90,0.967741935483871
+rgbd_colored_gp,RGB-D+colored GP (TAGPoint),3,one_leg,pick,205,205,1.0
+rgbd_colored_gp,RGB-D+colored GP (TAGPoint),3,one_leg,place,97,93,0.9587628865979382
+rgbd_colored_gp,RGB-D+colored GP (TAGPoint),3,one_leg,push,108,97,0.8981481481481481
+rgbd_colored_gp,RGB-D+colored GP (TAGPoint),3,one_leg,screw,90,90,1.0
+rgbd_colored_gp,RGB-D+colored GP (TAGPoint),3,round_table,insert,150,148,0.9866666666666667
+rgbd_colored_gp,RGB-D+colored GP (TAGPoint),3,round_table,pick,188,176,0.9361702127659575
+rgbd_colored_gp,RGB-D+colored GP (TAGPoint),3,round_table,place,176,150,0.8522727272727273
 rgbd_colored_gp,RGB-D+colored GP (TAGPoint),3,round_table,push,108,108,1.0
-rgbd_colored_gp,RGB-D+colored GP (TAGPoint),3,round_table,screw,144,130,0.9027777777777778
-rgbd_gp,RGB-D+GP,3,lamp,insert,66,66,1.0
-rgbd_gp,RGB-D+GP,3,lamp,pick,135,134,0.9925925925925926
-rgbd_gp,RGB-D+GP,3,lamp,place,134,93,0.6940298507462687
-rgbd_gp,RGB-D+GP,3,lamp,push,108,108,1.0
-rgbd_gp,RGB-D+GP,3,lamp,screw,66,36,0.5454545454545454
-rgbd_gp,RGB-D+GP,3,one_leg,insert,94,94,1.0
+rgbd_colored_gp,RGB-D+colored GP (TAGPoint),3,round_table,screw,148,143,0.9662162162162162
+rgbd_gp,RGB-D+GP,3,lamp,insert,60,60,1.0
+rgbd_gp,RGB-D+GP,3,lamp,pick,132,130,0.9848484848484849
+rgbd_gp,RGB-D+GP,3,lamp,place,130,85,0.6538461538461539
+rgbd_gp,RGB-D+GP,3,lamp,push,108,107,0.9907407407407407
+rgbd_gp,RGB-D+GP,3,lamp,screw,60,36,0.6
+rgbd_gp,RGB-D+GP,3,one_leg,insert,97,97,1.0
 rgbd_gp,RGB-D+GP,3,one_leg,pick,213,213,1.0
-rgbd_gp,RGB-D+GP,3,one_leg,place,105,94,0.8952380952380953
-rgbd_gp,RGB-D+GP,3,one_leg,push,108,106,0.9814814814814815
-rgbd_gp,RGB-D+GP,3,one_leg,screw,94,88,0.9361702127659575
-rgbd_gp,RGB-D+GP,3,round_table,insert,145,144,0.993103448275862
-rgbd_gp,RGB-D+GP,3,round_table,pick,177,157,0.8870056497175142
-rgbd_gp,RGB-D+GP,3,round_table,place,157,145,0.9235668789808917
+rgbd_gp,RGB-D+GP,3,one_leg,place,105,97,0.9238095238095239
+rgbd_gp,RGB-D+GP,3,one_leg,push,108,105,0.9722222222222222
+rgbd_gp,RGB-D+GP,3,one_leg,screw,97,92,0.9484536082474226
+rgbd_gp,RGB-D+GP,3,round_table,insert,156,154,0.9871794871794872
+rgbd_gp,RGB-D+GP,3,round_table,pick,184,169,0.9184782608695652
+rgbd_gp,RGB-D+GP,3,round_table,place,168,155,0.9226190476190477
 rgbd_gp,RGB-D+GP,3,round_table,push,108,108,1.0
-rgbd_gp,RGB-D+GP,3,round_table,screw,144,114,0.7916666666666666
+rgbd_gp,RGB-D+GP,3,round_table,screw,154,133,0.8636363636363636
 rgbd_gp_skill,RGB-D+GP+skill,3,lamp,insert,71,71,1.0
 rgbd_gp_skill,RGB-D+GP+skill,3,lamp,pick,150,146,0.9733333333333334
 rgbd_gp_skill,RGB-D+GP+skill,3,lamp,place,144,110,0.7638888888888888

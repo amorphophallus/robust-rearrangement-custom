@@ -1,0 +1,13 @@
+cohort,condition,task,successes,n_rollouts,success_rate_pct
+main_registered,rgbd,one_leg,89,108,82.407407
+main_registered,rgbd,round_table,53,108,49.074074
+main_registered,rgbd,lamp,28,108,25.925926
+main_registered,rgbd_colored_gp,one_leg,90,108,83.333333
+main_registered,rgbd_colored_gp,round_table,63,108,58.333333
+main_registered,rgbd_colored_gp,lamp,37,108,34.259259
+skill_analysis_source,rgbd,one_leg,96,108,88.888889
+skill_analysis_source,rgbd,round_table,59,108,54.629630
+skill_analysis_source,rgbd,lamp,33,108,30.555556
+skill_analysis_source,rgbd_colored_gp,one_leg,90,108,83.333333
+skill_analysis_source,rgbd_colored_gp,round_table,63,108,58.333333
+skill_analysis_source,rgbd_colored_gp,lamp,37,108,34.259259

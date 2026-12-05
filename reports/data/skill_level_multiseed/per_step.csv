@@ -21,50 +21,50 @@ rgbd_skill,RGB-D+skill,good-serenity-16,original_main_0610,lamp,bulb-base-insert
 rgbd_skill,RGB-D+skill,good-serenity-16,original_main_0610,lamp,bulb-base-screw,screw,18,12,0.6666666666666666
 rgbd_skill,RGB-D+skill,good-serenity-16,original_main_0610,lamp,hood-base-pick,pick,10,10,1.0
 rgbd_skill,RGB-D+skill,good-serenity-16,original_main_0610,lamp,hood-base-place,place,10,10,1.0
-rgbd_colored_gp,RGB-D+colored GP (TAGPoint),absurd-voice-2,original_main_0610,one_leg,top-leg-pick,pick,36,36,1.0
-rgbd_colored_gp,RGB-D+colored GP (TAGPoint),absurd-voice-2,original_main_0610,one_leg,top-leg-push,push,36,36,1.0
-rgbd_colored_gp,RGB-D+colored GP (TAGPoint),absurd-voice-2,original_main_0610,one_leg,leg-top-pick,pick,36,36,1.0
-rgbd_colored_gp,RGB-D+colored GP (TAGPoint),absurd-voice-2,original_main_0610,one_leg,leg-top-place,place,36,34,0.9444444444444444
-rgbd_colored_gp,RGB-D+colored GP (TAGPoint),absurd-voice-2,original_main_0610,one_leg,leg-top-insert,insert,34,34,1.0
-rgbd_colored_gp,RGB-D+colored GP (TAGPoint),absurd-voice-2,original_main_0610,one_leg,leg-top-screw,screw,34,33,0.9705882352941176
-rgbd_colored_gp,RGB-D+colored GP (TAGPoint),absurd-voice-2,original_main_0610,round_table,top-leg-push,push,36,36,1.0
-rgbd_colored_gp,RGB-D+colored GP (TAGPoint),absurd-voice-2,original_main_0610,round_table,leg-top-pick,pick,36,35,0.9722222222222222
-rgbd_colored_gp,RGB-D+colored GP (TAGPoint),absurd-voice-2,original_main_0610,round_table,leg-top-place,place,35,27,0.7714285714285715
-rgbd_colored_gp,RGB-D+colored GP (TAGPoint),absurd-voice-2,original_main_0610,round_table,leg-top-insert,insert,27,27,1.0
-rgbd_colored_gp,RGB-D+colored GP (TAGPoint),absurd-voice-2,original_main_0610,round_table,leg-top-screw,screw,27,21,0.7777777777777778
-rgbd_colored_gp,RGB-D+colored GP (TAGPoint),absurd-voice-2,original_main_0610,round_table,base-leg-pick,pick,21,20,0.9523809523809523
-rgbd_colored_gp,RGB-D+colored GP (TAGPoint),absurd-voice-2,original_main_0610,round_table,base-leg-place,place,20,16,0.8
-rgbd_colored_gp,RGB-D+colored GP (TAGPoint),absurd-voice-2,original_main_0610,round_table,base-leg-insert,insert,16,15,0.9375
-rgbd_colored_gp,RGB-D+colored GP (TAGPoint),absurd-voice-2,original_main_0610,round_table,base-leg-screw,screw,15,10,0.6666666666666666
-rgbd_colored_gp,RGB-D+colored GP (TAGPoint),absurd-voice-2,original_main_0610,lamp,base-bulb-push,push,36,36,1.0
-rgbd_colored_gp,RGB-D+colored GP (TAGPoint),absurd-voice-2,original_main_0610,lamp,bulb-base-pick,pick,36,35,0.9722222222222222
-rgbd_colored_gp,RGB-D+colored GP (TAGPoint),absurd-voice-2,original_main_0610,lamp,bulb-base-place,place,35,23,0.6571428571428571
-rgbd_colored_gp,RGB-D+colored GP (TAGPoint),absurd-voice-2,original_main_0610,lamp,bulb-base-insert,insert,23,23,1.0
-rgbd_colored_gp,RGB-D+colored GP (TAGPoint),absurd-voice-2,original_main_0610,lamp,bulb-base-screw,screw,23,14,0.6086956521739131
-rgbd_colored_gp,RGB-D+colored GP (TAGPoint),absurd-voice-2,original_main_0610,lamp,hood-base-pick,pick,10,10,1.0
-rgbd_colored_gp,RGB-D+colored GP (TAGPoint),absurd-voice-2,original_main_0610,lamp,hood-base-place,place,10,10,1.0
-rgbd_gp,RGB-D+GP,rare-monkey-4,original_main_0610,one_leg,top-leg-pick,pick,36,36,1.0
-rgbd_gp,RGB-D+GP,rare-monkey-4,original_main_0610,one_leg,top-leg-push,push,36,35,0.9722222222222222
-rgbd_gp,RGB-D+GP,rare-monkey-4,original_main_0610,one_leg,leg-top-pick,pick,34,34,1.0
-rgbd_gp,RGB-D+GP,rare-monkey-4,original_main_0610,one_leg,leg-top-place,place,34,30,0.8823529411764706
-rgbd_gp,RGB-D+GP,rare-monkey-4,original_main_0610,one_leg,leg-top-insert,insert,30,30,1.0
-rgbd_gp,RGB-D+GP,rare-monkey-4,original_main_0610,one_leg,leg-top-screw,screw,30,29,0.9666666666666667
-rgbd_gp,RGB-D+GP,rare-monkey-4,original_main_0610,round_table,top-leg-push,push,36,36,1.0
-rgbd_gp,RGB-D+GP,rare-monkey-4,original_main_0610,round_table,leg-top-pick,pick,36,30,0.8333333333333334
-rgbd_gp,RGB-D+GP,rare-monkey-4,original_main_0610,round_table,leg-top-place,place,30,27,0.9
-rgbd_gp,RGB-D+GP,rare-monkey-4,original_main_0610,round_table,leg-top-insert,insert,27,27,1.0
-rgbd_gp,RGB-D+GP,rare-monkey-4,original_main_0610,round_table,leg-top-screw,screw,27,22,0.8148148148148148
-rgbd_gp,RGB-D+GP,rare-monkey-4,original_main_0610,round_table,base-leg-pick,pick,22,18,0.8181818181818182
-rgbd_gp,RGB-D+GP,rare-monkey-4,original_main_0610,round_table,base-leg-place,place,18,17,0.9444444444444444
-rgbd_gp,RGB-D+GP,rare-monkey-4,original_main_0610,round_table,base-leg-insert,insert,17,17,1.0
-rgbd_gp,RGB-D+GP,rare-monkey-4,original_main_0610,round_table,base-leg-screw,screw,17,12,0.7058823529411765
-rgbd_gp,RGB-D+GP,rare-monkey-4,original_main_0610,lamp,base-bulb-push,push,36,36,1.0
-rgbd_gp,RGB-D+GP,rare-monkey-4,original_main_0610,lamp,bulb-base-pick,pick,36,35,0.9722222222222222
-rgbd_gp,RGB-D+GP,rare-monkey-4,original_main_0610,lamp,bulb-base-place,place,35,23,0.6571428571428571
-rgbd_gp,RGB-D+GP,rare-monkey-4,original_main_0610,lamp,bulb-base-insert,insert,23,23,1.0
-rgbd_gp,RGB-D+GP,rare-monkey-4,original_main_0610,lamp,bulb-base-screw,screw,23,10,0.43478260869565216
-rgbd_gp,RGB-D+GP,rare-monkey-4,original_main_0610,lamp,hood-base-pick,pick,10,10,1.0
-rgbd_gp,RGB-D+GP,rare-monkey-4,original_main_0610,lamp,hood-base-place,place,10,10,1.0
+rgbd_colored_gp,RGB-D+colored GP (TAGPoint),2026092201,main_gp_newseed_0924_formal36,one_leg,top-leg-pick,pick,36,36,1.0
+rgbd_colored_gp,RGB-D+colored GP (TAGPoint),2026092201,main_gp_newseed_0924_formal36,one_leg,top-leg-push,push,36,33,0.9166666666666666
+rgbd_colored_gp,RGB-D+colored GP (TAGPoint),2026092201,main_gp_newseed_0924_formal36,one_leg,leg-top-pick,pick,33,33,1.0
+rgbd_colored_gp,RGB-D+colored GP (TAGPoint),2026092201,main_gp_newseed_0924_formal36,one_leg,leg-top-place,place,33,31,0.9393939393939394
+rgbd_colored_gp,RGB-D+colored GP (TAGPoint),2026092201,main_gp_newseed_0924_formal36,one_leg,leg-top-insert,insert,31,29,0.9354838709677419
+rgbd_colored_gp,RGB-D+colored GP (TAGPoint),2026092201,main_gp_newseed_0924_formal36,one_leg,leg-top-screw,screw,29,29,1.0
+rgbd_colored_gp,RGB-D+colored GP (TAGPoint),2026092201,main_gp_newseed_0924_max_selected_retry36,round_table,top-leg-push,push,36,36,1.0
+rgbd_colored_gp,RGB-D+colored GP (TAGPoint),2026092201,main_gp_newseed_0924_max_selected_retry36,round_table,leg-top-pick,pick,36,31,0.8611111111111112
+rgbd_colored_gp,RGB-D+colored GP (TAGPoint),2026092201,main_gp_newseed_0924_max_selected_retry36,round_table,leg-top-place,place,31,25,0.8064516129032258
+rgbd_colored_gp,RGB-D+colored GP (TAGPoint),2026092201,main_gp_newseed_0924_max_selected_retry36,round_table,leg-top-insert,insert,25,25,1.0
+rgbd_colored_gp,RGB-D+colored GP (TAGPoint),2026092201,main_gp_newseed_0924_max_selected_retry36,round_table,leg-top-screw,screw,25,25,1.0
+rgbd_colored_gp,RGB-D+colored GP (TAGPoint),2026092201,main_gp_newseed_0924_max_selected_retry36,round_table,base-leg-pick,pick,25,24,0.96
+rgbd_colored_gp,RGB-D+colored GP (TAGPoint),2026092201,main_gp_newseed_0924_max_selected_retry36,round_table,base-leg-place,place,24,21,0.875
+rgbd_colored_gp,RGB-D+colored GP (TAGPoint),2026092201,main_gp_newseed_0924_max_selected_retry36,round_table,base-leg-insert,insert,21,21,1.0
+rgbd_colored_gp,RGB-D+colored GP (TAGPoint),2026092201,main_gp_newseed_0924_max_selected_retry36,round_table,base-leg-screw,screw,21,19,0.9047619047619048
+rgbd_colored_gp,RGB-D+colored GP (TAGPoint),2026092201,main_gp_newseed_0924_formal36,lamp,base-bulb-push,push,36,36,1.0
+rgbd_colored_gp,RGB-D+colored GP (TAGPoint),2026092201,main_gp_newseed_0924_formal36,lamp,bulb-base-pick,pick,36,36,1.0
+rgbd_colored_gp,RGB-D+colored GP (TAGPoint),2026092201,main_gp_newseed_0924_formal36,lamp,bulb-base-place,place,36,19,0.5277777777777778
+rgbd_colored_gp,RGB-D+colored GP (TAGPoint),2026092201,main_gp_newseed_0924_formal36,lamp,bulb-base-insert,insert,19,19,1.0
+rgbd_colored_gp,RGB-D+colored GP (TAGPoint),2026092201,main_gp_newseed_0924_formal36,lamp,bulb-base-screw,screw,19,13,0.6842105263157895
+rgbd_colored_gp,RGB-D+colored GP (TAGPoint),2026092201,main_gp_newseed_0924_formal36,lamp,hood-base-pick,pick,9,9,1.0
+rgbd_colored_gp,RGB-D+colored GP (TAGPoint),2026092201,main_gp_newseed_0924_formal36,lamp,hood-base-place,place,9,9,1.0
+rgbd_gp,RGB-D+GP,2026092201,main_gp_newseed_0924_formal36,one_leg,top-leg-pick,pick,36,36,1.0
+rgbd_gp,RGB-D+GP,2026092201,main_gp_newseed_0924_formal36,one_leg,top-leg-push,push,36,34,0.9444444444444444
+rgbd_gp,RGB-D+GP,2026092201,main_gp_newseed_0924_formal36,one_leg,leg-top-pick,pick,34,34,1.0
+rgbd_gp,RGB-D+GP,2026092201,main_gp_newseed_0924_formal36,one_leg,leg-top-place,place,34,33,0.9705882352941176
+rgbd_gp,RGB-D+GP,2026092201,main_gp_newseed_0924_formal36,one_leg,leg-top-insert,insert,33,33,1.0
+rgbd_gp,RGB-D+GP,2026092201,main_gp_newseed_0924_formal36,one_leg,leg-top-screw,screw,33,33,1.0
+rgbd_gp,RGB-D+GP,2026092201,main_gp_newseed_0924_formal36,round_table,top-leg-push,push,36,36,1.0
+rgbd_gp,RGB-D+GP,2026092201,main_gp_newseed_0924_formal36,round_table,leg-top-pick,pick,36,32,0.8888888888888888
+rgbd_gp,RGB-D+GP,2026092201,main_gp_newseed_0924_formal36,round_table,leg-top-place,place,32,30,0.9375
+rgbd_gp,RGB-D+GP,2026092201,main_gp_newseed_0924_formal36,round_table,leg-top-insert,insert,30,29,0.9666666666666667
+rgbd_gp,RGB-D+GP,2026092201,main_gp_newseed_0924_formal36,round_table,leg-top-screw,screw,29,29,1.0
+rgbd_gp,RGB-D+GP,2026092201,main_gp_newseed_0924_formal36,round_table,base-leg-pick,pick,29,28,0.9655172413793104
+rgbd_gp,RGB-D+GP,2026092201,main_gp_newseed_0924_formal36,round_table,base-leg-place,place,27,24,0.8888888888888888
+rgbd_gp,RGB-D+GP,2026092201,main_gp_newseed_0924_formal36,round_table,base-leg-insert,insert,25,25,1.0
+rgbd_gp,RGB-D+GP,2026092201,main_gp_newseed_0924_formal36,round_table,base-leg-screw,screw,25,24,0.96
+rgbd_gp,RGB-D+GP,2026092201,main_gp_newseed_0924_formal36,lamp,base-bulb-push,push,36,35,0.9722222222222222
+rgbd_gp,RGB-D+GP,2026092201,main_gp_newseed_0924_formal36,lamp,bulb-base-pick,pick,35,34,0.9714285714285714
+rgbd_gp,RGB-D+GP,2026092201,main_gp_newseed_0924_formal36,lamp,bulb-base-place,place,34,18,0.5294117647058824
+rgbd_gp,RGB-D+GP,2026092201,main_gp_newseed_0924_formal36,lamp,bulb-base-insert,insert,17,17,1.0
+rgbd_gp,RGB-D+GP,2026092201,main_gp_newseed_0924_formal36,lamp,bulb-base-screw,screw,17,10,0.5882352941176471
+rgbd_gp,RGB-D+GP,2026092201,main_gp_newseed_0924_formal36,lamp,hood-base-pick,pick,8,7,0.875
+rgbd_gp,RGB-D+GP,2026092201,main_gp_newseed_0924_formal36,lamp,hood-base-place,place,7,7,1.0
 rgbd_gp,RGB-D+GP,autumn-dust-13,original_main_0610,one_leg,top-leg-pick,pick,36,36,1.0
 rgbd_gp,RGB-D+GP,autumn-dust-13,original_main_0610,one_leg,top-leg-push,push,36,36,1.0
 rgbd_gp,RGB-D+GP,autumn-dust-13,original_main_0610,one_leg,leg-top-pick,pick,36,36,1.0
