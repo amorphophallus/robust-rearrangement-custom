@@ -134,9 +134,11 @@ class TransformerBlock(nn.Module):
         use_rope: bool = False,
         max_seq_len: int = 512,
         rope_base: float = 10000.0,
+        use_cross_attn: bool = False,
     ):
         super().__init__()
         self.use_rope = use_rope
+        self.use_cross_attn = use_cross_attn
         if use_rope:
             self.attn = RoPEAttention(
                 hidden_size=hidden_size,
@@ -154,21 +156,50 @@ class TransformerBlock(nn.Module):
             )
 
         self.norm1 = nn.LayerNorm(hidden_size, elementwise_affine=False, eps=1e-6)
+        if use_cross_attn:
+            self.norm_cross = nn.LayerNorm(
+                hidden_size, elementwise_affine=False, eps=1e-6
+            )
+            self.cross_attn = nn.MultiheadAttention(
+                hidden_size,
+                num_heads=num_heads,
+                batch_first=True,
+                dropout=dropout,
+            )
         self.norm2 = nn.LayerNorm(hidden_size, elementwise_affine=False, eps=1e-6)
         self.mlp = nn.Sequential(
             nn.Linear(hidden_size, hidden_size * 4),
             nn.GELU(approximate="tanh"),
             nn.Linear(hidden_size * 4, hidden_size),
         )
+        num_modulations = 9 if use_cross_attn else 6
         self.adaLN_modulation = nn.Sequential(
             nn.SiLU(),
-            nn.Linear(num_features, 6 * hidden_size),
+            nn.Linear(num_features, num_modulations * hidden_size),
         )
 
-    def forward(self, x: Tensor, features: Tensor) -> Tensor:
-        shift_msa, scale_msa, gate_msa, shift_mlp, scale_mlp, gate_mlp = (
-            self.adaLN_modulation(features).chunk(6, dim=1)
-        )
+    def forward(
+        self,
+        x: Tensor,
+        features: Tensor,
+        context: Optional[Tensor] = None,
+    ) -> Tensor:
+        if self.use_cross_attn:
+            (
+                shift_msa,
+                scale_msa,
+                gate_msa,
+                shift_ca,
+                scale_ca,
+                gate_ca,
+                shift_mlp,
+                scale_mlp,
+                gate_mlp,
+            ) = self.adaLN_modulation(features).chunk(9, dim=1)
+        else:
+            shift_msa, scale_msa, gate_msa, shift_mlp, scale_mlp, gate_mlp = (
+                self.adaLN_modulation(features).chunk(6, dim=1)
+            )
 
         attn_input = modulate(
             self.norm1(x), shift_msa.unsqueeze(1), scale_msa.unsqueeze(1)
@@ -178,6 +209,19 @@ class TransformerBlock(nn.Module):
         else:
             attn_out, _ = self.attn(attn_input, attn_input, attn_input)
         x = x + gate_msa.unsqueeze(1) * attn_out
+
+        if self.use_cross_attn:
+            if context is None:
+                raise ValueError(
+                    "Cross-attention TransformerBlock requires `context` visual tokens."
+                )
+            ca_input = modulate(
+                self.norm_cross(x), shift_ca.unsqueeze(1), scale_ca.unsqueeze(1)
+            )
+            ca_out, _ = self.cross_attn(
+                ca_input, context, context, need_weights=False
+            )
+            x = x + gate_ca.unsqueeze(1) * ca_out
 
         mlp_input = modulate(
             self.norm2(x), shift_mlp.unsqueeze(1), scale_mlp.unsqueeze(1)
@@ -200,14 +244,35 @@ class DitPolicyTransformer(nn.Module):
         use_positional_encoding: bool = True,
         use_rope: bool = False,
         rope_base: float = 10000.0,
+        visual_cond_mode: str = "film",
+        visual_token_dim: Optional[int] = None,
     ):
         super().__init__()
+        visual_cond_mode = str(visual_cond_mode).strip().lower()
+        if visual_cond_mode not in ("film", "cross_attn"):
+            raise ValueError(
+                f"Unsupported visual_cond_mode={visual_cond_mode!r}; "
+                "expected 'film' or 'cross_attn'."
+            )
+        if visual_cond_mode == "cross_attn" and (
+            visual_token_dim is None or int(visual_token_dim) <= 0
+        ):
+            raise ValueError(
+                "DitPolicyTransformer with visual_cond_mode='cross_attn' requires "
+                f"a positive visual_token_dim, got {visual_token_dim!r}."
+            )
+
         self.action_dim = action_dim
         self.horizon = horizon
         self.conditioning_dim = conditioning_dim
         self.hidden_size = hidden_dim
         self.timestep_embed_dim = diffusion_step_embed_dim
         self.cond_dim = self.timestep_embed_dim + self.conditioning_dim
+        self.visual_cond_mode = visual_cond_mode
+        self.use_cross_attn = visual_cond_mode == "cross_attn"
+        self.visual_token_dim = (
+            int(visual_token_dim) if visual_token_dim is not None else None
+        )
 
         self.time_mlp = nn.Sequential(
             SinusoidalPosEmb(self.timestep_embed_dim),
@@ -222,6 +287,12 @@ class DitPolicyTransformer(nn.Module):
             if use_positional_encoding
             else None
         )
+        if self.use_cross_attn:
+            self.visual_proj = nn.Sequential(
+                nn.LayerNorm(self.visual_token_dim, eps=1e-6),
+                nn.Linear(self.visual_token_dim, self.hidden_size),
+            )
+            self.visual_norm = nn.LayerNorm(self.hidden_size, eps=1e-6)
         self.transformer_blocks = nn.ModuleList(
             [
                 TransformerBlock(
@@ -232,6 +303,7 @@ class DitPolicyTransformer(nn.Module):
                     use_rope=use_rope,
                     max_seq_len=self.horizon,
                     rope_base=rope_base,
+                    use_cross_attn=self.use_cross_attn,
                 )
                 for _ in range(num_layers)
             ]
@@ -251,6 +323,7 @@ class DitPolicyTransformer(nn.Module):
         global_cond: Optional[Tensor] = None,
         x: Optional[Tensor] = None,
         conditioning_vec: Optional[Tensor] = None,
+        visual_tokens: Optional[Tensor] = None,
     ) -> Tensor:
         if sample is None:
             sample = x
@@ -278,11 +351,29 @@ class DitPolicyTransformer(nn.Module):
         cond = cond.to(device=sample.device, dtype=sample.dtype)
         cond_features = torch.cat([timestep_features, cond], dim=-1)
 
+        context = None
+        if self.use_cross_attn:
+            if visual_tokens is None:
+                raise ValueError(
+                    "DitPolicyTransformer with visual_cond_mode='cross_attn' "
+                    "requires `visual_tokens`."
+                )
+            if visual_tokens.dim() != 3:
+                raise ValueError(
+                    "Expected 3D visual_tokens (B, N_tokens, D), got shape "
+                    f"{tuple(visual_tokens.shape)}."
+                )
+            context = self.visual_norm(
+                self.visual_proj(
+                    visual_tokens.to(device=sample.device, dtype=sample.dtype)
+                )
+            )
+
         hidden_seq = self.input_proj(sample)
         if self.pos_embedding is not None:
             hidden_seq = hidden_seq + self.pos_embedding[:, :seq_len, :]
 
         for block in self.transformer_blocks:
-            hidden_seq = block(hidden_seq, cond_features)
+            hidden_seq = block(hidden_seq, cond_features, context=context)
 
         return self.output_proj(hidden_seq)

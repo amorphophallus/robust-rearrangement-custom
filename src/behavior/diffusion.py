@@ -45,6 +45,7 @@ class DiffusionPolicy(Actor):
             action_dim=self.action_dim,
             obs_dim=self.obs_dim,
             actor_config=actor_cfg,
+            visual_token_dim=getattr(self, "visual_token_dim", None),
         ).to(device)
 
         self.warmstart_timestep = 50
@@ -133,15 +134,22 @@ class DiffusionPolicy(Actor):
         Warm start is only valid for online rollout calls where consecutive
         chunks come from the same reset-delimited trajectory.
         """
-        B = nobs.shape[0]
+        if isinstance(nobs, dict):
+            global_cond = nobs["global_cond"]
+            visual_tokens = nobs["visual_tokens"]
+        else:
+            global_cond = nobs
+            visual_tokens = None
 
-        if not self.flatten_obs and len(nobs.shape) == 2:
+        B = global_cond.shape[0]
+
+        if not self.flatten_obs and len(global_cond.shape) == 2:
             # If the observation is not flattened, we need to reshape it to (B, obs_horizon, obs_dim)
-            nobs = nobs.reshape(B, self.obs_horizon, self.obs_dim)
+            global_cond = global_cond.reshape(B, self.obs_horizon, self.obs_dim)
 
         warmstart_naction = self._warmstart_seed(
             B,
-            nobs.dtype,
+            global_cond.dtype,
             use_warmstart=use_warmstart,
             warmstart_shift_steps=warmstart_shift_steps,
             warmstart_nactions=warmstart_nactions,
@@ -168,7 +176,17 @@ class DiffusionPolicy(Actor):
 
         for k in self.inference_noise_scheduler.timesteps:
             # predict noise
-            noise_pred = self.model(sample=naction, timestep=k, global_cond=nobs)
+            if visual_tokens is not None:
+                noise_pred = self.model(
+                    sample=naction,
+                    timestep=k,
+                    global_cond=global_cond,
+                    visual_tokens=visual_tokens,
+                )
+            else:
+                noise_pred = self.model(
+                    sample=naction, timestep=k, global_cond=global_cond
+                )
 
             # inverse diffusion step (remove noise)
             naction = self.inference_noise_scheduler.step(
@@ -209,6 +227,12 @@ class DiffusionPolicy(Actor):
     def compute_loss(self, batch) -> Tuple[torch.Tensor, dict]:
         # State already normalized in the dataset
         obs_cond = self._training_obs(batch, flatten=self.flatten_obs)
+        if isinstance(obs_cond, dict):
+            global_cond = obs_cond["global_cond"]
+            visual_tokens = obs_cond["visual_tokens"]
+        else:
+            global_cond = obs_cond
+            visual_tokens = None
 
         # Action already normalized in the dataset
         # These actions are the exact ones we should predict, i.e., the
@@ -222,7 +246,7 @@ class DiffusionPolicy(Actor):
         timesteps = torch.randint(
             0,
             self.train_noise_scheduler.config.num_train_timesteps,
-            (obs_cond.shape[0],),
+            (global_cond.shape[0],),
             device=self.device,
         ).long()
 
@@ -231,9 +255,17 @@ class DiffusionPolicy(Actor):
         noisy_action = self.train_noise_scheduler.add_noise(naction, noise, timesteps)
 
         # forward pass
-        noise_pred: torch.Tensor = self.model(
-            noisy_action, timesteps, global_cond=obs_cond.float()
-        )
+        if visual_tokens is not None:
+            noise_pred: torch.Tensor = self.model(
+                noisy_action,
+                timesteps,
+                global_cond=global_cond.float(),
+                visual_tokens=visual_tokens.float(),
+            )
+        else:
+            noise_pred: torch.Tensor = self.model(
+                noisy_action, timesteps, global_cond=global_cond.float()
+            )
 
         # Without reuction so is of shape (B, H, A)
         loss: torch.Tensor = self.loss_fn(noise_pred, noise)

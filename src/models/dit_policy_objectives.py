@@ -69,13 +69,22 @@ class FlowMatchingObjective:
         action: Tensor,
         conditioning_vec: Tensor,
         loss_fn: Optional[Callable[[Tensor, Tensor], Tensor]] = None,
+        visual_tokens: Optional[Tensor] = None,
     ) -> Tensor:
         batch_size = action.shape[0]
         noise = torch.randn_like(action)
         t = self.sample_t(batch_size, action.device, action.dtype)
         x_t = self.interpolate(action, noise, t)
         target = self.target_velocity(action, noise)
-        pred = model(sample=x_t, timestep=t, global_cond=conditioning_vec)
+        if visual_tokens is not None:
+            pred = model(
+                sample=x_t,
+                timestep=t,
+                global_cond=conditioning_vec,
+                visual_tokens=visual_tokens,
+            )
+        else:
+            pred = model(sample=x_t, timestep=t, global_cond=conditioning_vec)
 
         if loss_fn is None:
             return F.mse_loss(pred, target, reduction="none")
@@ -87,7 +96,15 @@ class FlowMatchingObjective:
         sample: Tensor,
         t: Tensor,
         conditioning_vec: Tensor,
+        visual_tokens: Optional[Tensor] = None,
     ) -> Tensor:
+        if visual_tokens is not None:
+            return model(
+                sample=sample,
+                timestep=t,
+                global_cond=conditioning_vec,
+                visual_tokens=visual_tokens,
+            )
         return model(sample=sample, timestep=t, global_cond=conditioning_vec)
 
     @torch.no_grad()
@@ -98,6 +115,7 @@ class FlowMatchingObjective:
         conditioning_vec: Tensor,
         device: torch.device,
         dtype: torch.dtype = torch.float32,
+        visual_tokens: Optional[Tensor] = None,
     ) -> Tensor:
         x = torch.randn(shape, device=device, dtype=dtype)
         dt = 1.0 / self.num_integration_steps
@@ -106,15 +124,25 @@ class FlowMatchingObjective:
             t_value = step_idx / self.num_integration_steps
             t = torch.full((shape[0],), t_value, device=device, dtype=dtype)
             if self.integration_method == "euler":
-                v = self._model_velocity(model, x, t, conditioning_vec)
+                v = self._model_velocity(
+                    model, x, t, conditioning_vec, visual_tokens=visual_tokens
+                )
                 x = x + dt * v
             elif self.integration_method == "rk4":
-                k1 = self._model_velocity(model, x, t, conditioning_vec)
+                k1 = self._model_velocity(
+                    model, x, t, conditioning_vec, visual_tokens=visual_tokens
+                )
                 t_mid = torch.full((shape[0],), t_value + 0.5 * dt, device=device, dtype=dtype)
-                k2 = self._model_velocity(model, x + 0.5 * dt * k1, t_mid, conditioning_vec)
-                k3 = self._model_velocity(model, x + 0.5 * dt * k2, t_mid, conditioning_vec)
+                k2 = self._model_velocity(
+                    model, x + 0.5 * dt * k1, t_mid, conditioning_vec, visual_tokens=visual_tokens
+                )
+                k3 = self._model_velocity(
+                    model, x + 0.5 * dt * k2, t_mid, conditioning_vec, visual_tokens=visual_tokens
+                )
                 t_next = torch.full((shape[0],), t_value + dt, device=device, dtype=dtype)
-                k4 = self._model_velocity(model, x + dt * k3, t_next, conditioning_vec)
+                k4 = self._model_velocity(
+                    model, x + dt * k3, t_next, conditioning_vec, visual_tokens=visual_tokens
+                )
                 x = x + (dt / 6.0) * (k1 + 2 * k2 + 2 * k3 + k4)
             else:
                 raise ValueError(f"Unknown integration method: {self.integration_method}")

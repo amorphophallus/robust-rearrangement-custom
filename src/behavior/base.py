@@ -392,6 +392,39 @@ class Actor(torch.nn.Module, PrintParamCountMixin, metaclass=PostInitCaller):
         self.device = device
         self.action_type = cfg.control.control_mode
 
+        diffusion_model_cfg = actor_cfg.get("diffusion_model", None)
+        visual_cond_mode = (
+            diffusion_model_cfg.get("visual_cond_mode", "film")
+            if diffusion_model_cfg is not None
+            else "film"
+        )
+        self.visual_cond_mode = str(visual_cond_mode).strip().lower()
+        if self.visual_cond_mode not in ("film", "cross_attn"):
+            raise ValueError(
+                f"Unsupported actor.diffusion_model.visual_cond_mode="
+                f"{self.visual_cond_mode!r}; expected 'film' or 'cross_attn'."
+            )
+        self.use_visual_cross_attn = self.visual_cond_mode == "cross_attn"
+        self.visual_token_dim: Optional[int] = None
+        self.visual_camera_embed: Optional[nn.Parameter] = None
+        self.visual_time_embed: Optional[nn.Parameter] = None
+        if self.use_visual_cross_attn:
+            backbone_name = (
+                diffusion_model_cfg.get("name", None)
+                if diffusion_model_cfg is not None
+                else None
+            )
+            if backbone_name != "dit":
+                raise ValueError(
+                    "visual_cond_mode='cross_attn' is only supported with "
+                    f"actor.diffusion_model.name='dit' (got {backbone_name!r})."
+                )
+            if self.observation_type not in ("image", "rgbd"):
+                raise ValueError(
+                    "visual_cond_mode='cross_attn' requires observation_type "
+                    f"'image' or 'rgbd' (got {self.observation_type!r})."
+                )
+
         # Convert the stats to tensors on the device
         if self.observation_type == "image" or self.observation_type == "rgbd":
             self._initiate_image_encoder(cfg)
@@ -454,6 +487,17 @@ class Actor(torch.nn.Module, PrintParamCountMixin, metaclass=PostInitCaller):
             if self.feature_layernorm:
                 self.layernorm1 = nn.LayerNorm(self.encoding_dim).to(self.device)
                 self.layernorm2 = nn.LayerNorm(self.encoding_dim).to(self.device)
+
+            if self.use_visual_cross_attn and self.vib_front_feature_beta > 0:
+                raise ValueError(
+                    "vib_front_feature_beta > 0 is not supported with "
+                    "visual_cond_mode='cross_attn'."
+                )
+            if self.use_visual_cross_attn and self.confusion_loss_beta > 0:
+                raise ValueError(
+                    "confusion_loss_beta > 0 is not supported with "
+                    "visual_cond_mode='cross_attn'."
+                )
 
             if self.vib_front_feature_beta > 0:
                 self.camera_2_vib = VIB(self.encoding_dim, self.encoding_dim)
@@ -564,6 +608,10 @@ class Actor(torch.nn.Module, PrintParamCountMixin, metaclass=PostInitCaller):
     def _initiate_image_encoder(self, cfg):
         # === Encoder ===
         encoder_kwargs = OmegaConf.to_container(cfg.vision_encoder, resolve=True)
+        if self.use_visual_cross_attn and "feature_aggregation" in encoder_kwargs:
+            # Cross-attention consumes patch tokens directly via forward_tokens(),
+            # so avoid creating unused pooling modules that break DDP.
+            encoder_kwargs["feature_aggregation"] = "mean"
         device = self.device
         actor_cfg = cfg.actor
         encoder_name = cfg.vision_encoder.model
@@ -603,23 +651,96 @@ class Actor(torch.nn.Module, PrintParamCountMixin, metaclass=PostInitCaller):
                 f"Vision encoder {encoder_name!r} is configured for RGBD input, "
                 f"which requires observation_type='rgbd' (got {cfg.observation_type!r})."
             )
-        self.encoding_dim = self.encoder1.encoding_dim
-
-        if actor_cfg.get("projection_dim") is not None:
-            self.encoder1_proj = nn.Linear(
-                self.encoding_dim, actor_cfg.projection_dim
-            ).to(device)
-            self.encoder2_proj = nn.Linear(
-                self.encoding_dim, actor_cfg.projection_dim
-            ).to(device)
-            self.encoding_dim = actor_cfg.projection_dim
-        else:
+        skill_dim = self.skill_dim or 0
+        if self.use_visual_cross_attn:
+            if not (
+                hasattr(self.encoder1, "forward_tokens")
+                and hasattr(self.encoder2, "forward_tokens")
+                and hasattr(self.encoder1, "token_dim")
+            ):
+                raise ValueError(
+                    f"Vision encoder {encoder_name!r} ({type(self.encoder1).__name__}) "
+                    "does not expose dense patch tokens (`forward_tokens` and `token_dim`), "
+                    "which are required for visual_cond_mode='cross_attn'."
+                )
+            self.visual_token_dim = int(self.encoder1.token_dim)
+            self.encoding_dim = self.visual_token_dim
             self.encoder1_proj = nn.Identity()
             self.encoder2_proj = nn.Identity()
+            self.visual_camera_embed = nn.Parameter(
+                torch.randn(2, 1, self.visual_token_dim, device=device) * 0.02
+            )
+            if self.obs_horizon > 1:
+                self.visual_time_embed = nn.Parameter(
+                    torch.randn(
+                        1, self.obs_horizon, 1, self.visual_token_dim, device=device
+                    )
+                    * 0.02
+                )
+            else:
+                self.visual_time_embed = None
+            self.timestep_obs_dim = cfg.robot_state_dim + skill_dim
+        else:
+            self.encoding_dim = self.encoder1.encoding_dim
 
-        skill_dim = self.skill_dim or 0
-        self.timestep_obs_dim = (
-            cfg.robot_state_dim + skill_dim + 2 * self.encoding_dim
+            if actor_cfg.get("projection_dim") is not None:
+                self.encoder1_proj = nn.Linear(
+                    self.encoding_dim, actor_cfg.projection_dim
+                ).to(device)
+                self.encoder2_proj = nn.Linear(
+                    self.encoding_dim, actor_cfg.projection_dim
+                ).to(device)
+                self.encoding_dim = actor_cfg.projection_dim
+            else:
+                self.encoder1_proj = nn.Identity()
+                self.encoder2_proj = nn.Identity()
+
+            self.timestep_obs_dim = (
+                cfg.robot_state_dim + skill_dim + 2 * self.encoding_dim
+            )
+
+    def _encode_visual_tokens(
+        self,
+        image1: torch.Tensor,
+        image2: torch.Tensor,
+        batch_size: int,
+        apply_regularization: bool = False,
+    ) -> torch.Tensor:
+        tokens1 = self.encoder1.forward_tokens(image1)
+        tokens2 = self.encoder2.forward_tokens(image2)
+        feature1 = tokens1.reshape(
+            batch_size, self.obs_horizon, -1, self.visual_token_dim
+        )
+        feature2 = tokens2.reshape(
+            batch_size, self.obs_horizon, -1, self.visual_token_dim
+        )
+
+        if apply_regularization:
+            feature1, feature2 = self.regularize_features(feature1, feature2)
+
+        if self.feature_layernorm:
+            feature1 = self.layernorm1(feature1)
+            feature2 = self.layernorm2(feature2)
+
+        cam_embed = self.visual_camera_embed.to(
+            device=feature1.device, dtype=feature1.dtype
+        )
+        feature1 = feature1 + cam_embed[0].view(1, 1, 1, -1)
+        feature2 = feature2 + cam_embed[1].view(1, 1, 1, -1)
+
+        if self.visual_time_embed is not None:
+            time_embed = self.visual_time_embed.to(
+                device=feature1.device, dtype=feature1.dtype
+            )
+            feature1 = feature1 + time_embed
+            feature2 = feature2 + time_embed
+
+        return torch.cat(
+            [
+                feature1.reshape(batch_size, -1, self.visual_token_dim),
+                feature2.reshape(batch_size, -1, self.visual_token_dim),
+            ],
+            dim=1,
         )
 
     def _zero_skill_tensor(self, batch_shape, device, dtype):
@@ -717,6 +838,7 @@ class Actor(torch.nn.Module, PrintParamCountMixin, metaclass=PostInitCaller):
         nrobot_state = self.normalizer(robot_state, "robot_state", forward=True)
 
         B = nrobot_state.shape[0]
+        visual_tokens = None
 
         if self.observation_type == "image":
             skill = self._inference_skill(obs, nrobot_state)
@@ -743,25 +865,31 @@ class Actor(torch.nn.Module, PrintParamCountMixin, metaclass=PostInitCaller):
             image1: torch.Tensor = self.camera1_transform(image1)
             image2 = self._transform_front_inference_image(image2, obs)
 
-            # Encode the images and reshape back to (B, obs_horizon, -1)
-            feature1: torch.Tensor = self.encoder1_proj(self.encoder1(image1)).reshape(
-                B, self.obs_horizon, -1
-            )
-            feature2: torch.Tensor = self.encoder2_proj(self.encoder2(image2)).reshape(
-                B, self.obs_horizon, -1
-            )
+            if self.use_visual_cross_attn:
+                visual_tokens = self._encode_visual_tokens(
+                    image1, image2, B, apply_regularization=False
+                )
+                nobs = torch.cat([nrobot_state, skill], dim=-1)
+            else:
+                # Encode the images and reshape back to (B, obs_horizon, -1)
+                feature1: torch.Tensor = self.encoder1_proj(
+                    self.encoder1(image1)
+                ).reshape(B, self.obs_horizon, -1)
+                feature2: torch.Tensor = self.encoder2_proj(
+                    self.encoder2(image2)
+                ).reshape(B, self.obs_horizon, -1)
 
-            # Apply the regularization to the features
-            if self.feature_layernorm:
-                feature1 = self.layernorm1(feature1)
-                feature2 = self.layernorm2(feature2)
+                # Apply the regularization to the features
+                if self.feature_layernorm:
+                    feature1 = self.layernorm1(feature1)
+                    feature2 = self.layernorm2(feature2)
 
-            if self.camera_2_vib is not None:
-                # Apply the VIB to the front camera features
-                feature2 = self.camera_2_vib(feature2)
+                if self.camera_2_vib is not None:
+                    # Apply the VIB to the front camera features
+                    feature2 = self.camera_2_vib(feature2)
 
-            # Reshape concatenate the features
-            nobs = torch.cat([nrobot_state, skill, feature1, feature2], dim=-1)
+                # Reshape concatenate the features
+                nobs = torch.cat([nrobot_state, skill, feature1, feature2], dim=-1)
         elif self.observation_type == "rgbd":
             skill = self._inference_skill(obs, nrobot_state)
             img_size = obs[0]["color_image1"].shape[-3:]
@@ -808,21 +936,27 @@ class Actor(torch.nn.Module, PrintParamCountMixin, metaclass=PostInitCaller):
             image1 = self.camera1_transform(image1)
             image2 = self._transform_front_inference_image(image2, obs)
 
-            feature1 = self.encoder1_proj(self.encoder1(image1)).reshape(
-                B, self.obs_horizon, -1
-            )
-            feature2 = self.encoder2_proj(self.encoder2(image2)).reshape(
-                B, self.obs_horizon, -1
-            )
+            if self.use_visual_cross_attn:
+                visual_tokens = self._encode_visual_tokens(
+                    image1, image2, B, apply_regularization=False
+                )
+                nobs = torch.cat([nrobot_state, skill], dim=-1)
+            else:
+                feature1 = self.encoder1_proj(self.encoder1(image1)).reshape(
+                    B, self.obs_horizon, -1
+                )
+                feature2 = self.encoder2_proj(self.encoder2(image2)).reshape(
+                    B, self.obs_horizon, -1
+                )
 
-            if self.feature_layernorm:
-                feature1 = self.layernorm1(feature1)
-                feature2 = self.layernorm2(feature2)
+                if self.feature_layernorm:
+                    feature1 = self.layernorm1(feature1)
+                    feature2 = self.layernorm2(feature2)
 
-            if self.camera_2_vib is not None:
-                feature2 = self.camera_2_vib(feature2)
+                if self.camera_2_vib is not None:
+                    feature2 = self.camera_2_vib(feature2)
 
-            nobs = torch.cat([nrobot_state, skill, feature1, feature2], dim=-1)
+                nobs = torch.cat([nrobot_state, skill, feature1, feature2], dim=-1)
         elif self.observation_type == "state":
             # Convert parts_poses from obs_horizon x (n_envs, parts_poses_dim) -> (n_envs, obs_horizon, parts_poses_dim)
             parts_poses = torch.cat([o["parts_poses"].unsqueeze(1) for o in obs], dim=1)
@@ -842,6 +976,9 @@ class Actor(torch.nn.Module, PrintParamCountMixin, metaclass=PostInitCaller):
         if flatten:
             # (n_envs, obs_horizon, obs_dim) --> (n_envs, obs_horizon * obs_dim)
             nobs = nobs.flatten(start_dim=1)
+
+        if self.use_visual_cross_attn:
+            return {"global_cond": nobs, "visual_tokens": visual_tokens}
 
         return nobs
 
@@ -867,8 +1004,9 @@ class Actor(torch.nn.Module, PrintParamCountMixin, metaclass=PostInitCaller):
         # These actions may be `pos`, `delta`, or `relative`, if relative, we make them absolute
         if self.action_type == "relative":
             # Need the current EE position in the robot frame unnormalized
+            global_cond = nobs["global_cond"] if isinstance(nobs, dict) else nobs
             curr_pose = self.normalizer(
-                nobs.view(B, self.obs_horizon, -1)[:, -1, :16],
+                global_cond.view(B, self.obs_horizon, -1)[:, -1, :16],
                 "robot_state",
                 forward=False,
             )[:, :9]
@@ -1185,6 +1323,8 @@ class Actor(torch.nn.Module, PrintParamCountMixin, metaclass=PostInitCaller):
 
             batch["robot_state"] = nrobot_state
 
+        visual_tokens = None
+
         if self.observation_type == "image":
             # The robot state is already normalized in the dataset
             nrobot_state = batch["robot_state"]
@@ -1221,35 +1361,41 @@ class Actor(torch.nn.Module, PrintParamCountMixin, metaclass=PostInitCaller):
             image1: torch.Tensor = self.camera1_transform(image1)
             image2: torch.Tensor = self._transform_front_training_image(image2, batch)
 
-            # Encode images and reshape back to (B, obs_horizon, encoding_dim)
-            feature1 = self.encoder1_proj(self.encoder1(image1)).reshape(
-                B, self.obs_horizon, self.encoding_dim
-            )
-            feature2 = self.encoder2_proj(self.encoder2(image2)).reshape(
-                B, self.obs_horizon, self.encoding_dim
-            )
+            if self.use_visual_cross_attn:
+                visual_tokens = self._encode_visual_tokens(
+                    image1, image2, B, apply_regularization=True
+                )
+                nobs = torch.cat([nrobot_state, skill], dim=-1)
+            else:
+                # Encode images and reshape back to (B, obs_horizon, encoding_dim)
+                feature1 = self.encoder1_proj(self.encoder1(image1)).reshape(
+                    B, self.obs_horizon, self.encoding_dim
+                )
+                feature2 = self.encoder2_proj(self.encoder2(image2)).reshape(
+                    B, self.obs_horizon, self.encoding_dim
+                )
 
-            # Apply the regularization to the features
-            feature1, feature2 = self.regularize_features(feature1, feature2)
+                # Apply the regularization to the features
+                feature1, feature2 = self.regularize_features(feature1, feature2)
 
-            if self.feature_layernorm:
-                feature1 = self.layernorm1(feature1)
-                feature2 = self.layernorm2(feature2)
+                if self.feature_layernorm:
+                    feature1 = self.layernorm1(feature1)
+                    feature2 = self.layernorm2(feature2)
 
-            if self.camera_2_vib is not None:
-                feature2, mu, log_var = self.camera_2_vib.train_sample(feature2)
+                if self.camera_2_vib is not None:
+                    feature2, mu, log_var = self.camera_2_vib.train_sample(feature2)
 
-                # Store the mu and log_var for the loss computation later
-                batch["mu"] = mu
-                batch["log_var"] = log_var
+                    # Store the mu and log_var for the loss computation later
+                    batch["mu"] = mu
+                    batch["log_var"] = log_var
 
-            if self.confusion_loss_beta > 0:
-                # Apply the confusion loss to the front camera features
-                confusion_loss = self.confusion_loss(batch, feature1, feature2)
-                batch["confusion_loss"] = confusion_loss
+                if self.confusion_loss_beta > 0:
+                    # Apply the confusion loss to the front camera features
+                    confusion_loss = self.confusion_loss(batch, feature1, feature2)
+                    batch["confusion_loss"] = confusion_loss
 
-            # Combine the robot_state and image features, (B, obs_horizon, obs_dim)
-            nobs = torch.cat([nrobot_state, skill, feature1, feature2], dim=-1)
+                # Combine the robot_state and image features, (B, obs_horizon, obs_dim)
+                nobs = torch.cat([nrobot_state, skill, feature1, feature2], dim=-1)
 
         elif self.observation_type == "rgbd":
             # The robot state is already normalized in the dataset
@@ -1313,35 +1459,41 @@ class Actor(torch.nn.Module, PrintParamCountMixin, metaclass=PostInitCaller):
             image1: torch.Tensor = self.camera1_transform(image1)
             image2: torch.Tensor = self._transform_front_training_image(image2, batch)
 
-            # Encode images and reshape back to (B, obs_horizon, encoding_dim)
-            feature1 = self.encoder1_proj(self.encoder1(image1)).reshape(
-                B, self.obs_horizon, self.encoding_dim
-            )
-            feature2 = self.encoder2_proj(self.encoder2(image2)).reshape(
-                B, self.obs_horizon, self.encoding_dim
-            )
+            if self.use_visual_cross_attn:
+                visual_tokens = self._encode_visual_tokens(
+                    image1, image2, B, apply_regularization=True
+                )
+                nobs = torch.cat([nrobot_state, skill], dim=-1)
+            else:
+                # Encode images and reshape back to (B, obs_horizon, encoding_dim)
+                feature1 = self.encoder1_proj(self.encoder1(image1)).reshape(
+                    B, self.obs_horizon, self.encoding_dim
+                )
+                feature2 = self.encoder2_proj(self.encoder2(image2)).reshape(
+                    B, self.obs_horizon, self.encoding_dim
+                )
 
-            # Apply the regularization to the features
-            feature1, feature2 = self.regularize_features(feature1, feature2)
+                # Apply the regularization to the features
+                feature1, feature2 = self.regularize_features(feature1, feature2)
 
-            if self.feature_layernorm:
-                feature1 = self.layernorm1(feature1)
-                feature2 = self.layernorm2(feature2)
+                if self.feature_layernorm:
+                    feature1 = self.layernorm1(feature1)
+                    feature2 = self.layernorm2(feature2)
 
-            if self.camera_2_vib is not None:
-                feature2, mu, log_var = self.camera_2_vib.train_sample(feature2)
+                if self.camera_2_vib is not None:
+                    feature2, mu, log_var = self.camera_2_vib.train_sample(feature2)
 
-                # Store the mu and log_var for the loss computation later
-                batch["mu"] = mu
-                batch["log_var"] = log_var
+                    # Store the mu and log_var for the loss computation later
+                    batch["mu"] = mu
+                    batch["log_var"] = log_var
 
-            if self.confusion_loss_beta > 0:
-                # Apply the confusion loss to the front camera features
-                confusion_loss = self.confusion_loss(batch, feature1, feature2)
-                batch["confusion_loss"] = confusion_loss
+                if self.confusion_loss_beta > 0:
+                    # Apply the confusion loss to the front camera features
+                    confusion_loss = self.confusion_loss(batch, feature1, feature2)
+                    batch["confusion_loss"] = confusion_loss
 
-            # Combine the robot_state and image features, (B, obs_horizon, obs_dim)
-            nobs = torch.cat([nrobot_state, skill, feature1, feature2], dim=-1)
+                # Combine the robot_state and image features, (B, obs_horizon, obs_dim)
+                nobs = torch.cat([nrobot_state, skill, feature1, feature2], dim=-1)
 
         elif self.observation_type == "state":
             # Parts poses are already normalized in the dataset
@@ -1361,6 +1513,9 @@ class Actor(torch.nn.Module, PrintParamCountMixin, metaclass=PostInitCaller):
         # Add a little bit of noise to the observations
         nobs = nobs + torch.randn_like(nobs) * self.state_noise
 
+        if self.use_visual_cross_attn:
+            return {"global_cond": nobs, "visual_tokens": visual_tokens}
+
         return nobs
 
     def regularize_features(
@@ -1379,18 +1534,22 @@ class Actor(torch.nn.Module, PrintParamCountMixin, metaclass=PostInitCaller):
 
         if self.training and self.wrist_camera_dropout > 0:
             # print("[WARNING] Make sure this is disabled during evaluation")
-            # Apply dropout to the front camera features, i.e., feature 2
+            mask_shape = (feature1.shape[0], self.obs_horizon) + (1,) * (
+                feature1.ndim - 2
+            )
             mask = (
-                torch.rand(feature1.shape[0], self.obs_horizon, 1, device=self.device)
+                torch.rand(*mask_shape, device=feature1.device)
                 > self.wrist_camera_dropout
             )
             feature1 = feature1 * mask
 
         if self.training and self.front_camera_dropout > 0:
             # print("[WARNING] Make sure this is disabled during evaluation")
-            # Apply dropout to the front camera features, i.e., feature 2
+            mask_shape = (feature2.shape[0], self.obs_horizon) + (1,) * (
+                feature2.ndim - 2
+            )
             mask = (
-                torch.rand(feature1.shape[0], self.obs_horizon, 1, device=self.device)
+                torch.rand(*mask_shape, device=feature2.device)
                 > self.front_camera_dropout
             )
             feature2 = feature2 * mask

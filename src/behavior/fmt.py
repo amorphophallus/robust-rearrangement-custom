@@ -21,6 +21,7 @@ class FMTPolicy(Actor):
             action_dim=self.action_dim,
             obs_dim=self.obs_dim,
             actor_config=actor_cfg,
+            visual_token_dim=getattr(self, "visual_token_dim", None),
         ).to(device)
         self.flow_matching = FlowMatchingObjective(
             sigma_min=actor_cfg.sigma_min,
@@ -33,28 +34,47 @@ class FMTPolicy(Actor):
         )
 
     def _normalized_action(self, nobs: torch.Tensor) -> torch.Tensor:
-        B = nobs.shape[0]
+        if isinstance(nobs, dict):
+            global_cond = nobs["global_cond"]
+            visual_tokens = nobs["visual_tokens"]
+        else:
+            global_cond = nobs
+            visual_tokens = None
 
-        if not self.flatten_obs and len(nobs.shape) == 2:
-            nobs = nobs.reshape(B, self.obs_horizon, self.obs_dim)
+        B = global_cond.shape[0]
+
+        if not self.flatten_obs and len(global_cond.shape) == 2:
+            global_cond = global_cond.reshape(B, self.obs_horizon, self.obs_dim)
 
         return self.flow_matching.sample(
             model=self.model,
             shape=(B, self.pred_horizon, self.action_dim),
-            conditioning_vec=nobs.float(),
+            conditioning_vec=global_cond.float(),
             device=self.device,
-            dtype=nobs.dtype,
+            dtype=global_cond.dtype,
+            visual_tokens=(
+                visual_tokens.float() if visual_tokens is not None else None
+            ),
         )
 
     def compute_loss(self, batch) -> Tuple[torch.Tensor, dict]:
         obs_cond = self._training_obs(batch, flatten=self.flatten_obs)
+        if isinstance(obs_cond, dict):
+            global_cond = obs_cond["global_cond"]
+            visual_tokens = obs_cond["visual_tokens"]
+        else:
+            global_cond = obs_cond
+            visual_tokens = None
         naction = batch["action"]
 
         loss = self.flow_matching.compute_loss(
             model=self.model,
             action=naction,
-            conditioning_vec=obs_cond.float(),
+            conditioning_vec=global_cond.float(),
             loss_fn=self.loss_fn,
+            visual_tokens=(
+                visual_tokens.float() if visual_tokens is not None else None
+            ),
         )
         loss = self.masked_action_loss_per_sample(loss, batch)
 

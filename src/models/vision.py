@@ -451,6 +451,7 @@ class EmbodiedMAEEncoder(VisionEncoder):
                 param.requires_grad = False
 
         hidden_size = int(self.model.config.hidden_size)
+        self.token_dim = hidden_size
         if self.feature_aggregation == "modality_mean" and self.is_rgbd:
             self.encoding_dim = 2 * hidden_size
         else:
@@ -624,14 +625,18 @@ class EmbodiedMAEEncoder(VisionEncoder):
             return self.attention_pool(tokens)
         raise ValueError(f"Unsupported feature_aggregation={self.feature_aggregation!r}.")
 
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
+    def forward_tokens(self, x: torch.Tensor) -> torch.Tensor:
+        """Return dense encoded patch tokens ``(B, N_tokens, hidden_size)``."""
         rgb, depth = self._prepare_inputs(x)
         if self._freeze:
             with torch.no_grad():
                 outputs = self.model(rgb, depth, None, add_mask=False)
         else:
             outputs = self.model(rgb, depth, None, add_mask=False)
-        tokens = outputs.last_hidden_states
+        return outputs.last_hidden_states
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        tokens = self.forward_tokens(x)
         return self._aggregate_tokens(tokens)
 
 

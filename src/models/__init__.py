@@ -1,3 +1,5 @@
+from typing import Optional
+
 import torch.nn as nn
 from omegaconf import DictConfig
 
@@ -77,7 +79,10 @@ def get_encoder(
 
 
 def get_diffusion_backbone(
-    action_dim: int, obs_dim: int, actor_config: DictConfig
+    action_dim: int,
+    obs_dim: int,
+    actor_config: DictConfig,
+    visual_token_dim: Optional[int] = None,
 ) -> nn.Module:
     if actor_config.diffusion_model.name == "unet":
         return ConditionalUnet1D(
@@ -115,6 +120,10 @@ def get_diffusion_backbone(
             use_positional_encoding=actor_config.diffusion_model.use_positional_encoding,
             use_rope=actor_config.diffusion_model.use_rope,
             rope_base=actor_config.diffusion_model.get("rope_base", 10000.0),
+            visual_cond_mode=actor_config.diffusion_model.get(
+                "visual_cond_mode", "film"
+            ),
+            visual_token_dim=visual_token_dim,
         )
     else:
         raise ValueError(
