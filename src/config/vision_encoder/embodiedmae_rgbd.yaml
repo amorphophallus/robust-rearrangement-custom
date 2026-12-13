@@ -1,0 +1,13 @@
+model: embodiedmae_base_rgbd
+freeze: false
+pretrained: true
+backbone: embodiedmae_base
+pretrained_model_name_or_path: null
+# null infers modality from `model` (_rgbd -> rgbd, otherwise rgb);
+# set explicitly to "rgb" or "rgbd" to override.
+input_modality: null
+feature_aggregation: mean
+num_attention_heads: 8
+depth_normalization: metric
+depth_min: 0.0
+depth_max: 2.0

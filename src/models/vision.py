@@ -283,6 +283,358 @@ class ResnetEncoder(VisionEncoder):
         return x
 
 
+EMBODIED_MAE_SIZES = ("small", "base", "large")
+
+
+def _parse_embodiedmae_model_name(model_name: str):
+    """Parse an EmbodiedMAE model identifier into ``(size, default_is_rgbd)``."""
+    name = str(model_name).strip().lower()
+    is_rgbd = name.endswith("_rgbd")
+    base_name = name[: -len("_rgbd")] if is_rgbd else name
+    if base_name == "embodiedmae":
+        return "base", is_rgbd
+    if base_name.startswith("embodiedmae_"):
+        size = base_name[len("embodiedmae_") :]
+        if size in EMBODIED_MAE_SIZES:
+            return size, is_rgbd
+    raise ValueError(
+        f"Unsupported EmbodiedMAE model_name={model_name!r}; expected one of "
+        "embodiedmae[_{small,base,large}][_rgbd]."
+    )
+
+
+class TokenAttentionPool1d(nn.Module):
+    """Pool a variable-length token sequence ``(B, N, D)`` into ``(B, D)``."""
+
+    def __init__(self, embed_dim: int, num_heads: int = 8):
+        super().__init__()
+        if embed_dim % num_heads != 0:
+            raise ValueError(
+                f"embed_dim={embed_dim} must be divisible by num_heads={num_heads}."
+            )
+        self.query = nn.Parameter(torch.randn(1, 1, embed_dim) * 0.02)
+        self.attn = nn.MultiheadAttention(
+            embed_dim=embed_dim, num_heads=num_heads, batch_first=True
+        )
+        self.norm = nn.LayerNorm(embed_dim)
+
+    def forward(self, tokens: torch.Tensor) -> torch.Tensor:
+        query = self.query.expand(tokens.shape[0], -1, -1).to(
+            device=tokens.device, dtype=tokens.dtype
+        )
+        pooled, _ = self.attn(query, tokens, tokens, need_weights=False)
+        return self.norm(pooled.squeeze(1))
+
+
+class EmbodiedMAEEncoder(VisionEncoder):
+    """EmbodiedMAE vision encoder supporting RGB and RGB-D observations.
+
+    Input contract is unified with ``ResnetEncoder`` / ``Actor``:
+      - RGB channels ``x[:, :3]`` arrive in ``[0, 1]`` (already divided by 255 in ``Actor``)
+        and are mapped to EmbodiedMAE's native ``[-1, 1]`` range.
+      - Depth channel ``x[:, 3:4]`` (when RGB-D) arrives in metric meters and is converted to
+        EmbodiedMAE's native ``[depth_min, depth_max]`` positive-meter range (default ``[0, 2]``),
+        or dataset-backed z-score when ``depth_normalization="zscore"``.
+    """
+
+    def __init__(
+        self,
+        model_name="embodiedmae_base",
+        freeze=True,
+        device="cuda",
+        pretrained=True,
+        pretrained_model_name_or_path=None,
+        input_modality=None,
+        feature_aggregation="mean",
+        num_attention_heads=8,
+        depth_normalization="metric",
+        depth_min=0.0,
+        depth_max=2.0,
+        camera_name=None,
+        *args,
+        **kwargs,
+    ) -> None:
+        super().__init__()
+        from src.models.embodied_mae import (
+            EmbodiedMAEModel,
+            get_embodied_mae_preset_config,
+        )
+
+        size, default_is_rgbd = _parse_embodiedmae_model_name(model_name)
+        assert not freeze or pretrained, "If not pretrained, then freeze must be False"
+
+        if input_modality is None:
+            self.is_rgbd = default_is_rgbd
+        else:
+            modality = str(input_modality).strip().lower()
+            if modality not in ("rgb", "rgbd"):
+                raise ValueError(
+                    f"Unsupported input_modality={input_modality!r}; expected 'rgb' or 'rgbd'."
+                )
+            self.is_rgbd = modality == "rgbd"
+        self.input_modality = "rgbd" if self.is_rgbd else "rgb"
+
+        if feature_aggregation not in ("mean", "max", "modality_mean", "attention"):
+            raise ValueError(
+                f"Unsupported feature_aggregation={feature_aggregation!r}; "
+                "expected one of ('mean', 'max', 'modality_mean', 'attention')."
+            )
+        self.feature_aggregation = feature_aggregation
+
+        if depth_normalization not in ("metric", "zscore"):
+            raise ValueError(
+                f"Unsupported depth_normalization={depth_normalization!r}; "
+                "expected 'metric' or 'zscore'."
+            )
+        self.depth_normalization = depth_normalization
+        self.depth_min = float(depth_min)
+        self.depth_max = float(depth_max)
+        if self.depth_min < 0.0 or self.depth_max <= self.depth_min:
+            raise ValueError(
+                f"Invalid metric depth bounds: depth_min={self.depth_min}, depth_max={self.depth_max}."
+            )
+
+        self.model_size = size
+        self._freeze = bool(freeze)
+        self._track_depth_stats = bool(self.is_rgbd or camera_name is not None)
+        if self._track_depth_stats:
+            camera_names = ("wrist", "front")
+            if camera_name is not None and camera_name not in camera_names:
+                raise ValueError(
+                    f"EmbodiedMAEEncoder requires camera_name in {camera_names}, got {camera_name}"
+                )
+            self.register_buffer(
+                "depth_mean",
+                torch.full((1, 1, 1), float("nan"), dtype=torch.float64),
+            )
+            self.register_buffer(
+                "depth_std",
+                torch.full((1, 1, 1), float("nan"), dtype=torch.float64),
+            )
+            self.register_buffer(
+                "depth_count",
+                torch.tensor(0, dtype=torch.int64),
+            )
+            self.camera_name = camera_name
+            self._depth_stats_initialized = False
+        else:
+            self.camera_name = None
+
+        if pretrained:
+            repo_or_path = pretrained_model_name_or_path or f"ZibinDong/embodiedmae-{size}"
+            print(
+                f"Loading EmbodiedMAE ({self.input_modality}), pretrained={repo_or_path}"
+            )
+            try:
+                self.model = EmbodiedMAEModel.from_pretrained(
+                    repo_or_path,
+                    enable_point_cloud=False,
+                )
+            except OSError:
+                self.model = EmbodiedMAEModel.from_pretrained(
+                    repo_or_path,
+                    enable_point_cloud=False,
+                    local_files_only=True,
+                )
+        else:
+            print(
+                f"Initializing EmbodiedMAE ({self.input_modality}), size={size}, pretrained=False"
+            )
+            config = get_embodied_mae_preset_config(size, enable_point_cloud=False)
+            self.model = EmbodiedMAEModel(config)
+
+        # Keep unused modality embedding modules frozen so DDP never sees unused gradients.
+        for param in self.model.pc_embeddings.parameters():
+            param.requires_grad = False
+        if not self.is_rgbd:
+            for param in self.model.depth_embeddings.parameters():
+                param.requires_grad = False
+
+        hidden_size = int(self.model.config.hidden_size)
+        if self.feature_aggregation == "modality_mean" and self.is_rgbd:
+            self.encoding_dim = 2 * hidden_size
+        else:
+            self.encoding_dim = hidden_size
+
+        if self.feature_aggregation == "attention":
+            self.attention_pool = TokenAttentionPool1d(
+                embed_dim=hidden_size, num_heads=int(num_attention_heads)
+            ).to(device)
+        else:
+            self.attention_pool = None
+
+        self.model = self.model.to(device)
+        if self._freeze:
+            self.freeze()
+
+    def train(self, mode: bool = True):
+        super().train(mode)
+        if self._freeze:
+            self.model.eval()
+        return self
+
+    def set_depth_normalizer_stats(self, stats):
+        if not self._track_depth_stats:
+            raise RuntimeError("Depth statistics can only be set on an RGBD encoder.")
+
+        count = int(stats["count"])
+        mean = float(stats["mean"])
+        std = float(stats["std"])
+        if count <= 0 or not math.isfinite(mean):
+            raise ValueError(
+                f"Invalid depth stats for {self.camera_name}: count={count}, mean={mean}."
+            )
+        if not math.isfinite(std) or std <= 0:
+            raise ValueError(
+                f"Invalid depth std for {self.camera_name}: {std}."
+            )
+
+        self.depth_mean.fill_(mean)
+        self.depth_std.fill_(std)
+        self.depth_count.fill_(count)
+        self._depth_stats_initialized = True
+
+    def _has_valid_depth_stats(self) -> bool:
+        if not self._track_depth_stats:
+            return False
+        if self._depth_stats_initialized:
+            return True
+        count = int(self.depth_count.detach().cpu().item())
+        mean = float(self.depth_mean.detach().cpu().item())
+        std = float(self.depth_std.detach().cpu().item())
+        if count > 0 and math.isfinite(mean) and math.isfinite(std) and std > 0:
+            self._depth_stats_initialized = True
+            return True
+        return False
+
+    def _require_depth_normalizer_stats(self):
+        if self._has_valid_depth_stats():
+            return
+        raise RuntimeError(
+            f"RGBD depth normalizer statistics for {self.camera_name} are not "
+            "initialized. Inject LMDB statistics or load a checkpoint that "
+            "contains depth_mean/depth_std/depth_count buffers."
+        )
+
+    def get_depth_normalizer_stats(self):
+        if not self._track_depth_stats:
+            return None
+        if self.depth_normalization == "zscore":
+            self._require_depth_normalizer_stats()
+        elif not self._has_valid_depth_stats():
+            return None
+        count = int(self.depth_count.detach().cpu().item())
+        std = float(self.depth_std.detach().cpu().item())
+        return {
+            "count": count,
+            "mean": float(self.depth_mean.detach().cpu().item()),
+            "std": std,
+            "M2": std * std * count,
+        }
+
+    def _load_from_state_dict(
+        self,
+        state_dict,
+        prefix,
+        local_metadata,
+        strict,
+        missing_keys,
+        unexpected_keys,
+        error_msgs,
+    ):
+        if self._track_depth_stats:
+            buffer_names = ("depth_mean", "depth_std", "depth_count")
+            present = [prefix + name in state_dict for name in buffer_names]
+            if any(present) and not all(present):
+                error_msgs.append(
+                    f"Partially missing RGBD depth statistics under {prefix!r}; "
+                    f"expected all of {buffer_names}."
+                )
+            elif not any(present) and self.depth_normalization == "zscore":
+                error_msgs.append(
+                    "RGBD checkpoint is missing required dataset-backed depth "
+                    f"normalizer buffers under {prefix!r}."
+                )
+            elif all(present):
+                self._depth_stats_initialized = False
+
+        super()._load_from_state_dict(
+            state_dict,
+            prefix,
+            local_metadata,
+            strict,
+            missing_keys,
+            unexpected_keys,
+            error_msgs,
+        )
+
+    def _prepare_inputs(self, x: torch.Tensor):
+        if x.ndim != 4:
+            raise ValueError(
+                f"EmbodiedMAEEncoder expects 4D NCHW input, got shape {tuple(x.shape)}."
+            )
+        channels = x.shape[1]
+        if self.is_rgbd:
+            if channels != 4:
+                raise ValueError(
+                    "EmbodiedMAEEncoder configured for RGBD expects 4-channel input "
+                    f"(RGB+D), got {channels} channels."
+                )
+        elif channels not in (3, 4):
+            raise ValueError(
+                "EmbodiedMAEEncoder configured for RGB expects 3-channel (or 4-channel RGBD) "
+                f"input, got {channels} channels."
+            )
+
+        # Actor provides RGB in [0, 1]; EmbodiedMAE expects [-1, 1].
+        rgb = x[:, :3, :, :].clamp(0.0, 1.0) * 2.0 - 1.0
+
+        depth = None
+        if self.is_rgbd:
+            depth = x[:, 3:4, :, :]
+            if self.depth_normalization == "metric":
+                depth = torch.nan_to_num(
+                    depth,
+                    nan=self.depth_min,
+                    posinf=self.depth_max,
+                    neginf=-self.depth_max,
+                )
+                depth = depth.abs().clamp(self.depth_min, self.depth_max)
+            else:
+                self._require_depth_normalizer_stats()
+                depth_mean = self.depth_mean.to(device=depth.device, dtype=depth.dtype)
+                depth_std = self.depth_std.to(device=depth.device, dtype=depth.dtype)
+                depth = (depth - depth_mean) / depth_std
+
+        return rgb, depth
+
+    def _aggregate_tokens(self, tokens: torch.Tensor) -> torch.Tensor:
+        if self.feature_aggregation == "mean":
+            return tokens.mean(dim=1)
+        if self.feature_aggregation == "max":
+            return tokens.max(dim=1).values
+        if self.feature_aggregation == "modality_mean":
+            if self.is_rgbd:
+                half = tokens.shape[1] // 2
+                rgb_feat = tokens[:, :half].mean(dim=1)
+                depth_feat = tokens[:, half:].mean(dim=1)
+                return torch.cat([rgb_feat, depth_feat], dim=-1)
+            return tokens.mean(dim=1)
+        if self.feature_aggregation == "attention":
+            return self.attention_pool(tokens)
+        raise ValueError(f"Unsupported feature_aggregation={self.feature_aggregation!r}.")
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        rgb, depth = self._prepare_inputs(x)
+        if self._freeze:
+            with torch.no_grad():
+                outputs = self.model(rgb, depth, None, add_mask=False)
+        else:
+            outputs = self.model(rgb, depth, None, add_mask=False)
+        tokens = outputs.last_hidden_states
+        return self._aggregate_tokens(tokens)
+
+
 class DinoV2Encoder(torch.nn.Module):
     def __init__(self, model_name="dinov2_vits14", freeze=True, device="cuda"):
         super().__init__()

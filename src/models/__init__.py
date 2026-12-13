@@ -45,6 +45,17 @@ def get_encoder(
             *args,
             **kwargs,
         )
+    if encoder_name.startswith("embodiedmae"):
+        from src.models.vision import EmbodiedMAEEncoder
+
+        return EmbodiedMAEEncoder(
+            model_name=encoder_name,
+            device=device,
+            freeze=freeze,
+            pretrained=pretrained,
+            *args,
+            **kwargs,
+        )
     if encoder_name == "spatial_softmax":
         from src.models.vision import SpatialSoftmaxEncoder
 

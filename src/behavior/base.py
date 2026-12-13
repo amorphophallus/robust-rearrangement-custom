@@ -598,6 +598,11 @@ class Actor(torch.nn.Module, PrintParamCountMixin, metaclass=PostInitCaller):
                     **encoder_kwargs,
                 )
             )
+        if getattr(self.encoder1, "is_rgbd", False) and not is_rgbd:
+            raise ValueError(
+                f"Vision encoder {encoder_name!r} is configured for RGBD input, "
+                f"which requires observation_type='rgbd' (got {cfg.observation_type!r})."
+            )
         self.encoding_dim = self.encoder1.encoding_dim
 
         if actor_cfg.get("projection_dim") is not None:

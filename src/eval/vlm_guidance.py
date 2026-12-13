@@ -81,7 +81,7 @@ def resolve_policy_depth_contract(
 
     is_rgbd = (
         str(observation_type).lower() == "rgbd"
-        or str(vision_model).lower() == "resnet18_rgbd"
+        or str(vision_model).lower().endswith("_rgbd")
     )
     if not is_rgbd:
         return "not_applicable"
